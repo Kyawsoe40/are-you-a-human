@@ -1,0 +1,11 @@
+# Render Blueprint — optional. You can also create the Web Service by hand
+# (see README). If you use "New + > Blueprint" on Render and point it at
+# this repo, it reads this file automatically.
+services:
+  - type: web
+    name: are-you-a-human
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /

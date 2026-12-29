@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Are You a Human?</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; overflow: hidden; background: #070b1e; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #fff; }
+  /* Landscape immediately on portrait phones: rotate the whole app, no prompt, no fullscreen. */
+  #app { position: absolute; inset: 0; }
+  @media (orientation: portrait) {
+    #app { width: 100vh; height: 100vw; transform: rotate(90deg); transform-origin: top left; left: 100vw; }
+  }
+  .screen { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; padding: 16px; overflow-y: auto; }
+  .screen.on { display: flex; }
+  h1 { font-size: clamp(28px, 6vw, 52px); text-align: center; }
+  .sub { opacity: .85; text-align: center; margin: 8px 0 18px; max-width: 560px; }
+  input[type=text] { font-size: 18px; padding: 12px 14px; border-radius: 12px; border: 2px solid #475569; background: #0f172a; color: #fff; width: min(320px, 80vw); text-align: center; text-transform: none; }
+  input.code { text-transform: uppercase; letter-spacing: 4px; font-weight: 700; }
+  button { font-size: 17px; font-weight: 700; padding: 13px 26px; border: none; border-radius: 999px; cursor: pointer; background: #7c3aed; color: #fff; }
+  button:active { transform: scale(.97); }
+  button.secondary { background: #1e293b; border: 2px solid #475569; }
+  button:disabled { opacity: .4; cursor: default; }
+  .row { display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap; margin: 8px 0; }
+  .err { color: #fca5a5; min-height: 22px; font-weight: 600; text-align: center; }
+  #lobbyCode { font-size: clamp(30px, 7vw, 48px); font-weight: 900; letter-spacing: 8px; background: #1e293b; padding: 8px 22px; border-radius: 16px; }
+  .colors { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; max-width: 560px; }
+  .swatch { width: 44px; height: 44px; border-radius: 50%; border: 3px solid transparent; cursor: pointer; position: relative; }
+  .swatch.mine { border-color: #fff; box-shadow: 0 0 0 3px #7c3aed; }
+  .swatch.taken { opacity: .25; cursor: not-allowed; }
+  .swatch.taken::after { content: '✕'; position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-weight: 900; }
+  .plist { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; max-width: 640px; }
+  .pchip { background: #1e293b; border-radius: 999px; padding: 6px 14px 6px 8px; display: flex; gap: 8px; align-items: center; font-weight: 600; }
+  .dot { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #fff3; }
+  select { font-size: 16px; padding: 10px; border-radius: 10px; background: #0f172a; color: #fff; border: 2px solid #475569; }
+  label { font-weight: 600; opacity: .9; }
+  /* game */
+  #gameScreen { padding: 0; overflow: hidden; }
+  #cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .hud { position: absolute; z-index: 5; }
+  #hudTop { top: 8px; left: 8px; right: 8px; display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; }
+  .pill { background: #000a; border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 15px; }
+  #timerPill { font-size: 22px; }
+  #banner { top: 64px; left: 50%; transform: translateX(-50%); background: #f59e0b; color: #111; font-weight: 800; padding: 10px 20px; border-radius: 999px; display: none; max-width: 90%; text-align: center; z-index: 9; }
+  #clueToast { top: 116px; left: 50%; transform: translateX(-50%); background: #0ea5e9; color: #fff; font-weight: 700; padding: 9px 18px; border-radius: 999px; display: none; max-width: 90%; text-align: center; z-index: 9; }
+  #minimap { top: 56px; right: 8px; width: 104px; height: 104px; border-radius: 50%; background: #0008; }
+  #joy { left: 22px; bottom: 22px; width: 124px; height: 124px; border-radius: 50%; background: #ffffff22; border: 2px solid #ffffff44; touch-action: none; }
+  #joyKnob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px; border-radius: 50%; background: #ffffffcc; display: grid; place-items: center; font-size: 22px; }
+  #actions { right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 10px; align-items: flex-end; }
+  #revealBtn { width: 104px; height: 104px; border-radius: 50%; background: #be123c; font-size: 19px; }
+  #revealBtn:disabled { background: #475569; }
+  .smallbtn { padding: 10px 18px; font-size: 15px; }
+  #menuBtn { top: 8px; right: 8px; width: 44px; height: 44px; border-radius: 50%; padding: 0; background: #000a; font-size: 20px; z-index: 8; }
+  .overlay { position: absolute; inset: 0; z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: center; background: #070b1ee8; padding: 18px; text-align: center; overflow-y: auto; }
+  .overlay.on { display: flex; }
+  .voteGrid { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; max-width: 720px; margin: 14px 0; }
+  .voteCard { background: #1e293b; border: 3px solid transparent; border-radius: 16px; padding: 14px 18px; min-width: 120px; cursor: pointer; font-weight: 700; }
+  .voteCard.picked { border-color: #f59e0b; }
+  .voteCard .dot { width: 38px; height: 38px; margin: 0 auto 8px; }
+  #missionBox { background: #1e293b; border-radius: 20px; padding: 20px; max-width: 520px; width: 94%; }
+  .mgrid { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin: 14px 0; }
+  .mtile { width: 64px; height: 64px; font-size: 30px; border-radius: 14px; background: #334155; display: grid; place-items: center; cursor: pointer; border: 3px solid transparent; }
+  .mtile.lit { background: #f59e0b; }
+  .mtile.done { border-color: #22c55e; opacity: .6; }
+  #starsArea { position: relative; height: 240px; background: #0f172a; border-radius: 14px; overflow: hidden; margin: 12px 0; }
+  .star { position: absolute; font-size: 34px; cursor: pointer; user-select: none; }
+  progress { width: 100%; height: 22px; }
+  .clueList { text-align: left; max-width: 520px; width: 94%; }
+  .clueList li { margin: 6px 0 6px 20px; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- HOME -->
+  <div class="screen on" id="homeScreen">
+    <div style="font-size:64px">👽</div>
+    <h1>Are You a Human?</h1>
+    <p class="sub">Humans are disguised as aliens! Find clues, do missions, and <b>Reveal</b> the humans before time runs out.</p>
+    <div class="row"><input type="text" id="nameInput" placeholder="Your name" maxlength="16"></div>
+    <div class="row"><button id="createBtn">Create lobby</button></div>
+    <div class="row">
+      <input type="text" id="codeInput" class="code" placeholder="CODE" maxlength="6">
+      <button id="joinBtn" class="secondary">Join</button>
+    </div>
+    <div class="row"><button id="rejoinBtn" class="secondary" style="display:none">Rejoin last game</button></div>
+    <div class="err" id="homeErr"></div>
+  </div>
+
+  <!-- LOBBY -->
+  <div class="screen" id="lobbyScreen">
+    <div style="font-weight:700;opacity:.8">LOBBY CODE — share it with friends</div>
+    <div id="lobbyCode">------</div>
+    <div class="row"><button id="copyBtn" class="secondary smallbtn">Copy invite link</button></div>
+    <div class="plist" id="playerList"></div>
+    <div style="margin-top:10px;font-weight:700">Pick your color</div>
+    <div class="colors" id="colorGrid"></div>
+    <div id="hostSettings" style="margin-top:12px">
+      <div class="row">
+        <label>Planet</label>
+        <select id="planetSel">
+          <option value="zorvia">❄️ Planet Zorvia</option>
+          <option value="lunaris">🌙 Planet Lunaris</option>
+          <option value="nebulon">✨ Planet Nebulon</option>
+        </select>
+        <label>Time</label>
+        <select id="timeSel">
+          <option>5</option><option>8</option><option selected>10</option><option>12</option><option>15</option>
+        </select><label>min</label>
+        <label>Humans</label>
+        <select id="humanSel"><option>1</option><option>2</option><option>3</option></select>
+      </div>
+    </div>
+    <div class="sub" id="lobbyInfo"></div>
+    <div class="row">
+      <button id="startBtn">Start game</button>
+      <button id="leaveLobbyBtn" class="secondary">Leave</button>
+    </div>
+    <div class="err" id="lobbyErr"></div>
+  </div>
+
+  <!-- GAME -->
+  <div class="screen" id="gameScreen">
+    <canvas id="cv"></canvas>
+    <div class="hud" id="hudTop">
+      <div>
+        <span class="pill" id="rolePill">👽 Alien</span>
+        <span class="pill" id="floorPill">Floor 1/3</span>
+        <div class="pill" id="roomPill" style="margin-top:6px;display:inline-block">Central Hall</div>
+      </div>
+      <div class="pill" id="timerPill">10:00</div>
+      <div style="width:120px"></div>
+    </div>
+    <button class="hud" id="menuBtn">☰</button>
+    <canvas class="hud" id="minimap" width="208" height="208"></canvas>
+    <div class="hud" id="banner"></div>
+    <div class="hud" id="clueToast"></div>
+    <div class="hud" id="joy"><div id="joyKnob">🕹️</div></div>
+    <div class="hud" id="actions">
+      <button class="smallbtn" id="cluesBtn" style="background:#0284c7">🔎 Clues (<span id="clueCount">0</span>)</button>
+      <button class="smallbtn" id="powerBtn" style="background:#9333ea;display:none">⚡ Power</button>
+      <button class="smallbtn" id="missionBtn" style="background:#7c3aed;display:none">🛸 Do a mission</button>
+      <button class="smallbtn" id="meetingBtn" style="background:#dc2626;display:none">🚨 Meeting</button>
+      <button id="revealBtn">Reveal!</button>
+    </div>
+  </div>
+
+  <!-- ROLE -->
+  <div class="overlay" id="roleOverlay">
+    <div style="font-size:72px" id="roleEmoji">👽</div>
+    <h1 id="roleTitle">You are an Alien!</h1>
+    <p class="sub" id="roleText"></p>
+    <button id="roleOkBtn">Let's go!</button>
+  </div>
+
+  <!-- VOTE -->
+  <div class="overlay" id="voteOverlay">
+    <h1 id="voteTitle">🚨 Emergency meeting!</h1>
+    <p class="sub" id="voteSub">Who is the human? Vote!</p>
+    <div class="pill" id="voteTimer">0:45</div>
+    <div class="voteGrid" id="voteGrid"></div>
+    <button id="skipBtn" class="secondary">Skip vote</button>
+  </div>
+
+  <!-- MISSION -->
+  <div class="overlay" id="missionOverlay">
+    <div id="missionBox">
+      <h2 id="missionTitle">Mission</h2>
+      <p class="sub" id="missionText"></p>
+      <div id="missionBody"></div>
+      <div class="row"><button id="missionCancelBtn" class="secondary">Cancel</button></div>
+    </div>
+  </div>
+
+  <!-- CLUES -->
+  <div class="overlay" id="cluesOverlay">
+    <h1>🔎 Your clues</h1>
+    <ul class="clueList" id="clueList"></ul>
+    <div class="row"><button id="cluesCloseBtn">Close</button></div>
+  </div>
+
+  <!-- MENU -->
+  <div class="overlay" id="menuOverlay">
+    <h1>Menu</h1>
+    <div class="row" style="flex-direction:column">
+      <button id="resumeBtn">▶ Resume</button>
+      <button id="soundBtn" class="secondary">🔊 Sound on</button>
+      <button id="leaveBtn" style="background:#be123c">Leave game</button>
+    </div>
+  </div>
+
+  <!-- RESULTS -->
+  <div class="overlay" id="resultOverlay">
+    <div style="font-size:72px" id="resultEmoji">🏆</div>
+    <h1 id="resultTitle">Aliens win!</h1>
+    <p class="sub" id="resultText"></p>
+    <div class="plist" id="resultList"></div>
+    <div class="row" style="margin-top:16px">
+      <button id="rematchBtn">Back to lobby</button>
+      <button id="resultLeaveBtn" class="secondary">Leave</button>
+    </div>
+  </div>
+
+</div>
+<script src="/shared.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
