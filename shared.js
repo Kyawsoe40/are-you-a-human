@@ -27,20 +27,20 @@
   var PLANETS = {
     zorvia: {
       name: 'Planet Zorvia', theme: 'Crystal / Ice', shape: 'wedge',
-      bg: '#0b2239', floor: '#bfe3f5', floorAlt: '#a5d3ee', corridor: '#8fc7e8',
-      hub: '#dff3fd', room: '#e8f7ff', wall: '#2563eb', accent: '#38bdf8', text: '#0c4a6e',
+      bg: '#081a2e', floor: '#a8d4ef', floorAlt: '#8fc3e8', corridor: '#6fb3dd',
+      hub: '#e6f5fe', room: '#f2fbff', wall: '#1d6fd1', accent: '#0ea5e9', text: '#0c4a6e', decor: '#ffffff', decor2: '#38bdf8', icon: '❄️',
       rooms: ['Crystal Garden','Ice Observatory','Frost Library','Glacier Gym','Snow Nursery','Prism Market','Aurora Tower','Frozen UFO Bay']
     },
     lunaris: {
       name: 'Planet Lunaris', theme: 'Moon / Night', shape: 'bubble',
-      bg: '#050816', floor: '#1e293b', floorAlt: '#273449', corridor: '#334155',
-      hub: '#3b4a63', room: '#2b3a52', wall: '#cbd5e1', accent: '#fde68a', text: '#e2e8f0',
+      bg: '#04060f', floor: '#182740', floorAlt: '#22365a', corridor: '#3d5a85',
+      hub: '#5b7bab', room: '#31496e', wall: '#e2e8f0', accent: '#fde68a', text: '#f1f5f9', decor: '#0b1526', decor2: '#fde68a', icon: '🌙',
       rooms: ['Moon Market','Crater Café','Lunar Library','Gravity Gym','Star Nursery','Meteor Lab','Eclipse Hall','Moon UFO Bay']
     },
     nebulon: {
       name: 'Planet Nebulon', theme: 'Nebula / Space', shape: 'oval',
-      bg: '#1b0533', floor: '#3b1470', floorAlt: '#471b85', corridor: '#55259c',
-      hub: '#5b2ea6', room: '#4c1d95', wall: '#f0abfc', accent: '#f472b6', text: '#f5d0fe',
+      bg: '#12022b', floor: '#2c0a57', floorAlt: '#3d1280', corridor: '#6d28b8',
+      hub: '#8b46e8', room: '#571f9e', wall: '#f5b8ff', accent: '#f472b6', text: '#fdf4ff', decor: '#ffffff', decor2: '#f472b6', icon: '✨',
       rooms: ['Nebula Library','Meteor Café','Star Observatory','Gravity Gym','Alien Nursery','Signal Tower','Crystal Ring','UFO Bay']
     }
   };

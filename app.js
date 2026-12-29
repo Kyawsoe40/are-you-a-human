@@ -383,8 +383,12 @@ function drawAlien(x, y, scale, color, antennae, name, isMe, ghost) {
   }
   // body + head (one chubby baby alien)
   ctx.fillStyle = color;
-  ctx.beginPath(); ctx.ellipse(0, 8, 21, 24, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(0, -20, 24, 21, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.20)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.ellipse(0, 8, 21, 24, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(0, -20, 24, 21, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = 'rgba(244,114,182,0.55)';
+  ctx.beginPath(); ctx.ellipse(-16, -12, 5, 3.5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(16, -12, 5, 3.5, 0, 0, Math.PI * 2); ctx.fill();
   // belly
   ctx.fillStyle = '#ffffff88';
   ctx.beginPath(); ctx.ellipse(0, 14, 11, 13, 0, 0, Math.PI * 2); ctx.fill();
@@ -405,13 +409,38 @@ function drawAlien(x, y, scale, color, antennae, name, isMe, ghost) {
   ctx.beginPath(); ctx.arc(0, -13, 6, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
   ctx.restore();
   if (name) {
-    ctx.font = `700 ${Math.max(12, 15 * scale)}px system-ui`;
+    const fs = Math.max(11, Math.min(15, 16 * scale));
+    ctx.font = `700 ${fs}px system-ui`;
     ctx.textAlign = 'center';
-    const w = ctx.measureText(name).width + 16;
+    const w = ctx.measureText(name).width + 16, ph = fs + 8;
+    const py = y - 68 * scale - ph;
     ctx.fillStyle = isMe ? '#f59e0bcc' : '#000a';
-    ctx.beginPath(); ctx.roundRect(x - w / 2, y - 92 * scale, w, 24 * scale, 12 * scale); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(x - w / 2, py, w, ph, ph / 2); ctx.fill();
     ctx.fillStyle = isMe ? '#111' : '#fff';
-    ctx.fillText(name, x, y - 92 * scale + 17 * scale);
+    ctx.fillText(name, x, py + fs + 3);
+  }
+}
+
+// deterministic pseudo-random for decorations (stable per planet/floor/room)
+function seeded(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function roomPath(room, zoom, k) {
+  k = k || 1;
+  ctx.beginPath();
+  if (room.shape === 'wedge') {
+    ctx.moveTo(-room.r * 1.05 * zoom * k, 0);
+    ctx.quadraticCurveTo(-room.r * 0.2 * zoom * k, -room.r * zoom * k, room.r * 0.75 * zoom * k, -room.r * 0.72 * zoom * k);
+    ctx.quadraticCurveTo(room.r * 1.05 * zoom * k, 0, room.r * 0.75 * zoom * k, room.r * 0.72 * zoom * k);
+    ctx.quadraticCurveTo(-room.r * 0.2 * zoom * k, room.r * zoom * k, -room.r * 1.05 * zoom * k, 0);
+  } else {
+    ctx.ellipse(0, 0, room.rx * zoom * k, room.ry * zoom * k, 0, 0, Math.PI * 2);
   }
 }
 
@@ -419,92 +448,258 @@ function draw() {
   const app = $('app');
   const W = app.clientWidth, H = app.clientHeight;
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-  const planet = S.PLANETS[state.settings.planet];
+  const planetKey = state.settings.planet;
+  const planet = S.PLANETS[planetKey];
   ctx.fillStyle = planet.bg; ctx.fillRect(0, 0, W, H);
-  const zoom = clamp(H / 350, 0.75, 2.2); // ~350 world units visible height
+  // Balanced camera: ~620 world units of height on desktop and phone alike —
+  // roughly one room + corridor + part of the hall.
+  const zoom = clamp(H / 620, 0.58, 1.5);
   const camX = W / 2 - me.x * zoom, camY = H / 2 - me.y * zoom;
   const X = (wx) => camX + wx * zoom, Y = (wy) => camY + wy * zoom;
-  const rooms = S.roomsFor(state.settings.planet, me.floor);
+  const onScreen = (wx, wy, m) => { const sx = X(wx), sy = Y(wy); return sx > -m && sx < W + m && sy > -m && sy < H + m; };
+  const rooms = S.roomsFor(planetKey, me.floor);
+  const seedBase = (planetKey === 'zorvia' ? 11 : planetKey === 'lunaris' ? 101 : 1009) + me.floor * 7919;
 
-  // floor disc + corridor ring + hub
-  ctx.fillStyle = planet.floor;
-  ctx.beginPath(); ctx.arc(X(0), Y(0), S.WORLD_R * zoom, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = planet.corridor; ctx.lineWidth = 150 * zoom;
-  ctx.beginPath(); ctx.arc(X(0), Y(0), 400 * zoom, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = planet.hub;
-  ctx.beginPath(); ctx.arc(X(0), Y(0), S.HUB_R * zoom, 0, Math.PI * 2); ctx.fill();
-
-  // rooms
-  for (const room of rooms) {
-    ctx.save();
-    ctx.translate(X(room.cx), Y(room.cy)); ctx.rotate(room.angle);
-    ctx.fillStyle = planet.room;
-    ctx.strokeStyle = planet.wall; ctx.lineWidth = 7 * zoom;
+  // ---- floor disc with patterned bands
+  ctx.save();
+  ctx.beginPath(); ctx.arc(X(0), Y(0), S.WORLD_R * zoom, 0, Math.PI * 2); ctx.clip();
+  ctx.fillStyle = planet.floor; ctx.fillRect(0, 0, W, H);
+  for (let r = S.WORLD_R; r > 0; r -= 106) {
+    ctx.fillStyle = ((r / 106) | 0) % 2 ? planet.floorAlt : planet.floor;
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath(); ctx.arc(X(0), Y(0), r * zoom, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  // radial seams
+  ctx.strokeStyle = planet.wall; ctx.globalAlpha = 0.14; ctx.lineWidth = Math.max(1, 2 * zoom);
+  for (let i = 0; i < 16; i++) {
+    const a = i / 16 * Math.PI * 2;
     ctx.beginPath();
-    if (room.shape === 'wedge') {
-      // pointed wedge: tip toward hub (-x in local space), wide arc outside
-      ctx.moveTo(-room.r * 1.05 * zoom, 0);
-      ctx.quadraticCurveTo(-room.r * 0.2 * zoom, -room.r * zoom, room.r * 0.75 * zoom, -room.r * 0.72 * zoom);
-      ctx.quadraticCurveTo(room.r * 1.05 * zoom, 0, room.r * 0.75 * zoom, room.r * 0.72 * zoom);
-      ctx.quadraticCurveTo(-room.r * 0.2 * zoom, room.r * zoom, -room.r * 1.05 * zoom, 0);
+    ctx.moveTo(X(Math.cos(a) * S.HUB_R), Y(Math.sin(a) * S.HUB_R));
+    ctx.lineTo(X(Math.cos(a) * S.WORLD_R), Y(Math.sin(a) * S.WORLD_R));
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  // ---- themed floor decorations
+  const rnd = seeded(seedBase);
+  for (let i = 0; i < 240; i++) {
+    const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * (S.WORLD_R - 30);
+    const wx = Math.cos(a) * d, wy = Math.sin(a) * d, s = 0.6 + rnd();
+    if (!onScreen(wx, wy, 60)) continue;
+    const sx = X(wx), sy = Y(wy);
+    if (planetKey === 'zorvia') {
+      if (i % 5 === 0) { // ice crack
+        ctx.strokeStyle = '#ffffffaa'; ctx.lineWidth = Math.max(1, 1.6 * zoom);
+        ctx.beginPath(); ctx.moveTo(sx, sy);
+        let px = sx, py = sy;
+        for (let j = 0; j < 3; j++) { px += (rnd() - 0.5) * 46 * zoom; py += (rnd() - 0.5) * 46 * zoom; ctx.lineTo(px, py); }
+        ctx.stroke();
+      } else { // sparkle
+        ctx.fillStyle = '#ffffffcc';
+        ctx.beginPath(); ctx.arc(sx, sy, 2.2 * zoom * s, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (planetKey === 'lunaris') {
+      if (i % 4 === 0) { // crater
+        const cr = (14 + rnd() * 26) * zoom;
+        ctx.fillStyle = planet.decor; ctx.globalAlpha = 0.5;
+        ctx.beginPath(); ctx.arc(sx, sy, cr, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 0.65; ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = Math.max(1, 2.5 * zoom);
+        ctx.beginPath(); ctx.arc(sx, sy, cr, Math.PI * 0.9, Math.PI * 1.9); ctx.stroke();
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.fillStyle = '#e2e8f0aa';
+        ctx.beginPath(); ctx.arc(sx, sy, 1.8 * zoom * s, 0, Math.PI * 2); ctx.fill();
+      }
     } else {
-      ctx.ellipse(0, 0, room.rx * zoom, room.ry * zoom, 0, 0, Math.PI * 2);
-    }
-    ctx.fill(); ctx.stroke();
-    ctx.restore();
-    // door opening: punch a gap in the wall + glowing posts
-    const dp = S.doorPoint(room);
-    ctx.fillStyle = planet.corridor;
-    ctx.beginPath(); ctx.arc(X(dp.x), Y(dp.y), 46 * zoom, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = planet.accent;
-    const perp = room.angle + Math.PI / 2;
-    for (const s of [-1, 1]) {
+      if (i % 16 === 0) { // nebula glow blob
+        const gr = ctx.createRadialGradient(sx, sy, 0, sx, sy, 90 * zoom * s);
+        gr.addColorStop(0, i % 32 === 0 ? 'rgba(244,114,182,0.30)' : 'rgba(56,189,248,0.26)');
+        gr.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = gr;
+        ctx.beginPath(); ctx.arc(sx, sy, 90 * zoom * s, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = i % 7 === 0 ? '#fde68a' : '#ffffffcc'; // star
+      const sr = (i % 7 === 0 ? 3 : 1.9) * zoom * s;
       ctx.beginPath();
-      ctx.arc(X(dp.x + Math.cos(perp) * 48 * s), Y(dp.y + Math.sin(perp) * 48 * s), 9 * zoom, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(sx, sy - sr * 2); ctx.lineTo(sx + sr * 0.6, sy - sr * 0.6); ctx.lineTo(sx + sr * 2, sy);
+      ctx.lineTo(sx + sr * 0.6, sy + sr * 0.6); ctx.lineTo(sx, sy + sr * 2); ctx.lineTo(sx - sr * 0.6, sy + sr * 0.6);
+      ctx.lineTo(sx - sr * 2, sy); ctx.lineTo(sx - sr * 0.6, sy - sr * 0.6);
+      ctx.closePath(); ctx.fill();
     }
-    ctx.fillStyle = planet.text;
-    ctx.font = `800 ${Math.max(13, 21 * zoom)}px system-ui`;
-    ctx.textAlign = 'center';
-    ctx.globalAlpha = 0.75;
-    ctx.fillText(room.name, X(room.cx), Y(room.cy) - 70 * zoom);
+  }
+
+  // ---- ring corridor between hub and rooms
+  ctx.strokeStyle = planet.corridor; ctx.lineWidth = 138 * zoom;
+  ctx.beginPath(); ctx.arc(X(0), Y(0), 318 * zoom, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = planet.accent; ctx.globalAlpha = 0.5;
+  ctx.lineWidth = Math.max(1.5, 3 * zoom); ctx.setLineDash([16 * zoom, 14 * zoom]);
+  ctx.beginPath(); ctx.arc(X(0), Y(0), 318 * zoom, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]); ctx.globalAlpha = 1;
+
+  // ---- central hall
+  const hubGrad = ctx.createRadialGradient(X(0), Y(0), 10, X(0), Y(0), S.HUB_R * zoom);
+  hubGrad.addColorStop(0, planet.hub); hubGrad.addColorStop(1, planet.corridor);
+  ctx.fillStyle = hubGrad;
+  ctx.beginPath(); ctx.arc(X(0), Y(0), S.HUB_R * zoom, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = planet.wall; ctx.globalAlpha = 0.55; ctx.lineWidth = Math.max(2, 4 * zoom);
+  ctx.beginPath(); ctx.arc(X(0), Y(0), S.HUB_R * zoom, 0, Math.PI * 2); ctx.stroke();
+  ctx.globalAlpha = 0.35; ctx.lineWidth = Math.max(1, 2 * zoom);
+  for (const rr of [0.72, 0.45]) {
+    ctx.beginPath(); ctx.arc(X(0), Y(0), S.HUB_R * rr * zoom, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  if (onScreen(0, 0, 300)) {
+    ctx.font = `${34 * zoom}px system-ui`; ctx.textAlign = 'center';
+    ctx.globalAlpha = 0.8;
+    ctx.fillText(planet.icon, X(0), Y(-S.HUB_R * 0.62) + 12 * zoom);
     ctx.globalAlpha = 1;
   }
-  // outer wall
-  ctx.strokeStyle = planet.wall; ctx.lineWidth = 10 * zoom;
-  ctx.beginPath(); ctx.arc(X(0), Y(0), S.WORLD_R * zoom, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore(); // unclip floor
 
-  // stairs + meeting button
+  // ---- rooms
+  for (const room of rooms) {
+    if (!onScreen(room.cx, room.cy, 340 * zoom)) continue;
+    ctx.save();
+    ctx.translate(X(room.cx), Y(room.cy)); ctx.rotate(room.angle);
+    ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 14 * zoom; ctx.shadowOffsetY = 5 * zoom;
+    const rg = ctx.createRadialGradient(0, 0, 10, 0, 0, room.rx * zoom);
+    rg.addColorStop(0, planet.room); rg.addColorStop(1, planet.floorAlt);
+    ctx.fillStyle = rg;
+    roomPath(room, zoom); ctx.fill();
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    // interior decorations, clipped to the room
+    ctx.save(); roomPath(room, zoom); ctx.clip();
+    const rr2 = seeded(seedBase + room.idx * 131);
+    for (let i = 0; i < 26; i++) {
+      const lx = (rr2() - 0.5) * 1.7 * room.rx * zoom, ly = (rr2() - 0.5) * 1.7 * room.ry * zoom;
+      const s = 0.6 + rr2();
+      if (planetKey === 'zorvia') {
+        if (i % 4 === 0) { // crystal shard
+          ctx.fillStyle = 'rgba(56,189,248,0.75)';
+          ctx.beginPath();
+          ctx.moveTo(lx, ly - 22 * zoom * s); ctx.lineTo(lx + 8 * zoom * s, ly + 8 * zoom * s);
+          ctx.lineTo(lx - 8 * zoom * s, ly + 8 * zoom * s); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.8)';
+          ctx.beginPath();
+          ctx.moveTo(lx, ly - 22 * zoom * s); ctx.lineTo(lx + 3 * zoom * s, ly + 8 * zoom * s);
+          ctx.lineTo(lx - 3 * zoom * s, ly + 8 * zoom * s); ctx.closePath(); ctx.fill();
+        } else {
+          ctx.fillStyle = 'rgba(125,211,252,0.5)';
+          ctx.beginPath(); ctx.arc(lx, ly, 3 * zoom * s, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (planetKey === 'lunaris') {
+        if (i % 5 === 0) { // moon rock
+          ctx.fillStyle = 'rgba(100,116,139,0.85)';
+          ctx.beginPath(); ctx.ellipse(lx, ly, 13 * zoom * s, 9 * zoom * s, rr2() * 3, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = 'rgba(203,213,225,0.5)';
+          ctx.beginPath(); ctx.ellipse(lx - 3 * zoom, ly - 3 * zoom, 6 * zoom * s, 4 * zoom * s, 0, 0, Math.PI * 2); ctx.fill();
+        } else {
+          ctx.fillStyle = 'rgba(253,230,138,0.65)';
+          ctx.beginPath(); ctx.arc(lx, ly, 2.4 * zoom * s, 0, Math.PI * 2); ctx.fill();
+        }
+      } else {
+        if (i % 5 === 0) { // glowing orb
+          const og = ctx.createRadialGradient(lx, ly, 0, lx, ly, 20 * zoom * s);
+          og.addColorStop(0, 'rgba(244,114,182,0.85)'); og.addColorStop(1, 'rgba(244,114,182,0)');
+          ctx.fillStyle = og;
+          ctx.beginPath(); ctx.arc(lx, ly, 20 * zoom * s, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#fff';
+          ctx.beginPath(); ctx.arc(lx, ly, 3.5 * zoom * s, 0, Math.PI * 2); ctx.fill();
+        } else {
+          ctx.fillStyle = 'rgba(255,255,255,0.75)';
+          ctx.beginPath(); ctx.arc(lx, ly, 2.2 * zoom * s, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+    // inner trim + wall
+    ctx.strokeStyle = planet.accent; ctx.globalAlpha = 0.45; ctx.lineWidth = Math.max(1.5, 3 * zoom);
+    roomPath(room, zoom, 0.9); ctx.stroke(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = planet.wall; ctx.lineWidth = Math.max(3, 6.5 * zoom);
+    roomPath(room, zoom); ctx.stroke();
+    ctx.restore();
+
+    // door opening: gap in the wall, glowing threshold + posts
+    const dp = S.doorPoint(room);
+    ctx.fillStyle = planet.corridor;
+    ctx.beginPath(); ctx.arc(X(dp.x), Y(dp.y), 42 * zoom, 0, Math.PI * 2); ctx.fill();
+    const perp = room.angle + Math.PI / 2;
+    ctx.strokeStyle = planet.accent; ctx.lineWidth = Math.max(2.5, 5 * zoom); ctx.lineCap = 'round';
+    ctx.shadowColor = planet.accent; ctx.shadowBlur = 10 * zoom;
+    ctx.beginPath();
+    ctx.moveTo(X(dp.x + Math.cos(perp) * 44), Y(dp.y + Math.sin(perp) * 44));
+    ctx.lineTo(X(dp.x - Math.cos(perp) * 44), Y(dp.y - Math.sin(perp) * 44));
+    ctx.stroke();
+    ctx.fillStyle = planet.accent;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(X(dp.x + Math.cos(perp) * 46 * s), Y(dp.y + Math.sin(perp) * 46 * s), Math.max(3, 7.5 * zoom), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+    // room name label with pill
+    const labelY = Y(room.cy) - 62 * zoom;
+    ctx.font = `800 ${clamp(18 * zoom, 12, 20)}px system-ui`;
+    ctx.textAlign = 'center';
+    const tw = ctx.measureText(room.name).width + 20;
+    ctx.fillStyle = planetKey === 'zorvia' ? 'rgba(255,255,255,0.72)' : 'rgba(2,6,23,0.55)';
+    ctx.beginPath(); ctx.roundRect(X(room.cx) - tw / 2, labelY - clamp(18 * zoom, 12, 20), tw, clamp(18 * zoom, 12, 20) + 9, 999); ctx.fill();
+    ctx.fillStyle = planet.text;
+    ctx.fillText(room.name, X(room.cx), labelY);
+  }
+  // outer wall
+  ctx.strokeStyle = planet.wall; ctx.lineWidth = Math.max(4, 9 * zoom);
+  ctx.beginPath(); ctx.arc(X(0), Y(0), S.WORLD_R * zoom, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = planet.accent; ctx.globalAlpha = 0.5; ctx.lineWidth = Math.max(1.5, 3 * zoom);
+  ctx.beginPath(); ctx.arc(X(0), Y(0), (S.WORLD_R - 16) * zoom, 0, Math.PI * 2); ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // ---- stairs + meeting button (reasonable size)
   for (const pad of S.stairs(me.floor)) {
-    ctx.fillStyle = '#0ea5e9cc';
-    ctx.beginPath(); ctx.arc(X(pad.x), Y(pad.y), 52 * zoom, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#fff'; ctx.font = `800 ${18 * zoom}px system-ui`; ctx.textAlign = 'center';
+    if (!onScreen(pad.x, pad.y, 120)) continue;
+    ctx.fillStyle = 'rgba(14,165,233,0.9)';
+    ctx.shadowColor = 'rgba(14,165,233,0.8)'; ctx.shadowBlur = 12 * zoom;
+    ctx.beginPath(); ctx.arc(X(pad.x), Y(pad.y), 36 * zoom, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(2, 3 * zoom); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = `800 ${clamp(16 * zoom, 11, 18)}px system-ui`; ctx.textAlign = 'center';
     ctx.fillText(pad.label, X(pad.x), Y(pad.y) + 6 * zoom);
   }
-  if (me.floor === S.MEETING_BUTTON.floor) {
+  if (me.floor === S.MEETING_BUTTON.floor && onScreen(0, 0, 120)) {
     ctx.fillStyle = '#dc2626';
-    ctx.beginPath(); ctx.arc(X(0), Y(0), 46 * zoom, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 4 * zoom; ctx.stroke();
-    ctx.font = `${34 * zoom}px system-ui`; ctx.textAlign = 'center';
-    ctx.fillText('🚨', X(0), Y(0) + 12 * zoom);
+    ctx.shadowColor = 'rgba(220,38,38,0.8)'; ctx.shadowBlur = 12 * zoom;
+    ctx.beginPath(); ctx.arc(X(0), Y(0), 34 * zoom, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(2, 3.5 * zoom); ctx.stroke();
+    ctx.font = `${26 * zoom}px system-ui`; ctx.textAlign = 'center';
+    ctx.fillText('🚨', X(0), Y(0) + 9 * zoom);
   }
-  // clue spots + mission stations
+  // ---- clue spots + mission stations
   ctx.textAlign = 'center';
-  for (const spot of S.clueSpots(state.settings.planet, me.floor)) {
+  for (const spot of S.clueSpots(planetKey, me.floor)) {
+    if (!onScreen(spot.x, spot.y, 80)) continue;
     ctx.fillStyle = '#facc15';
-    ctx.beginPath(); ctx.arc(X(spot.x), Y(spot.y), 24 * zoom, 0, Math.PI * 2); ctx.fill();
-    ctx.font = `${26 * zoom}px system-ui`;
-    ctx.fillText('🔎', X(spot.x), Y(spot.y) + 9 * zoom);
+    ctx.shadowColor = 'rgba(250,204,21,0.9)'; ctx.shadowBlur = 10 * zoom;
+    ctx.beginPath(); ctx.arc(X(spot.x), Y(spot.y), 19 * zoom, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1.5, 2.5 * zoom); ctx.stroke();
+    ctx.font = `${20 * zoom}px system-ui`;
+    ctx.fillText('🔎', X(spot.x), Y(spot.y) + 7 * zoom);
   }
-  for (const st of S.missionStations(state.settings.planet, me.floor)) {
+  for (const st of S.missionStations(planetKey, me.floor)) {
+    if (!onScreen(st.x, st.y, 90)) continue;
     ctx.fillStyle = '#7c3aed';
-    ctx.beginPath(); ctx.arc(X(st.x), Y(st.y), 34 * zoom, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * zoom; ctx.stroke();
-    ctx.font = `${32 * zoom}px system-ui`;
-    ctx.fillText(st.mission.icon, X(st.x), Y(st.y) + 11 * zoom);
+    ctx.shadowColor = 'rgba(168,85,247,0.9)'; ctx.shadowBlur = 12 * zoom;
+    ctx.beginPath(); ctx.arc(X(st.x), Y(st.y), 27 * zoom, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(2, 3 * zoom); ctx.stroke();
+    ctx.font = `${25 * zoom}px system-ui`;
+    ctx.fillText(st.mission.icon, X(st.x), Y(st.y) + 9 * zoom);
   }
 
-  // players (server already fog-filters visibility)
+  // ---- players (server already fog-filters visibility)
+  const charScale = zoom * 0.72; // cute small aliens, ~11% of screen height
   const sorted = [...state.players].sort((a, b) => (a.y || 0) - (b.y || 0));
   for (const p of sorted) {
     if (!p.visible || p.left || p.floor !== me.floor) continue;
@@ -513,19 +708,20 @@ function draw() {
     if (px === undefined) continue;
     if (isMe) {
       ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.ellipse(X(px), Y(py) + 34 * zoom, 30 * zoom, 10 * zoom, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(X(px), Y(py) + 27 * charScale, 25 * charScale, 8 * charScale, 0, 0, Math.PI * 2); ctx.stroke();
     }
-    drawAlien(X(px), Y(py), zoom * 0.95, colorHex(p.color), p.antennae, p.name, isMe, !p.alive);
+    drawAlien(X(px), Y(py), charScale, colorHex(p.color), p.antennae, p.name, isMe, !p.alive);
     if (!p.alive) {
-      ctx.font = `${30 * zoom}px system-ui`; ctx.textAlign = 'center';
-      ctx.fillText(p.role === 'human' ? '🧑' : '👻', X(px), Y(py) - 66 * zoom);
+      ctx.font = `${24 * charScale}px system-ui`; ctx.textAlign = 'center';
+      ctx.fillText(p.role === 'human' ? '🧑' : '👻', X(px), Y(py) - 54 * charScale);
     }
   }
 
-  // fog of war
-  const fogR = S.VISION_R * zoom;
-  const grad = ctx.createRadialGradient(W / 2, H / 2, fogR * 0.55, W / 2, H / 2, fogR);
+  // ---- fog of war, sized to the screen
+  const fogR = Math.min(S.VISION_R * zoom, H * 0.74);
+  const grad = ctx.createRadialGradient(W / 2, H / 2, fogR * 0.58, W / 2, H / 2, fogR);
   grad.addColorStop(0, 'rgba(2,6,23,0)');
+  grad.addColorStop(0.8, 'rgba(2,6,23,0.55)');
   grad.addColorStop(1, 'rgba(2,6,23,0.97)');
   ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
 }
@@ -537,11 +733,16 @@ function drawMinimap() {
   g.clearRect(0, 0, 208, 208);
   g.fillStyle = planet.floor;
   g.beginPath(); g.arc(c, c, 100, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = planet.corridor; g.lineWidth = 138 * scale;
+  g.beginPath(); g.arc(c, c, 318 * scale, 0, Math.PI * 2); g.stroke();
+  g.strokeStyle = planet.wall; g.lineWidth = 2;
+  g.beginPath(); g.arc(c, c, 99, 0, Math.PI * 2); g.stroke();
   for (const room of S.roomsFor(state.settings.planet, me.floor)) {
     g.fillStyle = planet.room;
     g.beginPath();
     g.ellipse(c + room.cx * scale, c + room.cy * scale, room.rx * scale, room.ry * scale, room.angle, 0, Math.PI * 2);
     g.fill();
+    g.strokeStyle = planet.wall; g.lineWidth = 1.5; g.stroke();
     const dp = S.doorPoint(room);
     g.fillStyle = planet.accent;
     g.beginPath(); g.arc(c + dp.x * scale, c + dp.y * scale, 4, 0, Math.PI * 2); g.fill();
