@@ -3,6 +3,24 @@ const S = window.Shared;
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
+// Fit the (possibly CSS-rotated) stage to the *visible* viewport. Android
+// browsers report 100vh including area hidden behind browser chrome, which
+// clipped the rotated stage; visualViewport gives the real visible size.
+function fitStage() {
+  const vv = window.visualViewport;
+  const w = Math.round(vv ? vv.width : window.innerWidth);
+  const h = Math.round(vv ? vv.height : window.innerHeight);
+  document.documentElement.style.setProperty('--vw', w + 'px');
+  document.documentElement.style.setProperty('--vh', h + 'px');
+}
+fitStage();
+window.addEventListener('resize', fitStage);
+window.addEventListener('orientationchange', () => setTimeout(fitStage, 60));
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', fitStage);
+  window.visualViewport.addEventListener('scroll', fitStage);
+}
+
 // ------------------------------------------------------------------ sound
 let audioCtx = null, muted = false;
 function beep(freq, dur, type = 'sine', vol = 0.15, slide = 0) {
@@ -409,7 +427,7 @@ function drawAlien(x, y, scale, color, antennae, name, isMe, ghost) {
   ctx.beginPath(); ctx.arc(0, -13, 6, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
   ctx.restore();
   if (name) {
-    const fs = Math.max(11, Math.min(15, 16 * scale));
+    const fs = Math.max(12, Math.min(16, 17 * scale));
     ctx.font = `700 ${fs}px system-ui`;
     ctx.textAlign = 'center';
     const w = ctx.measureText(name).width + 16, ph = fs + 8;
@@ -699,7 +717,7 @@ function draw() {
   }
 
   // ---- players (server already fog-filters visibility)
-  const charScale = zoom * 0.72; // cute small aliens, ~11% of screen height
+  const charScale = zoom * 0.85; // cute aliens, ~13% of screen height
   const sorted = [...state.players].sort((a, b) => (a.y || 0) - (b.y || 0));
   for (const p of sorted) {
     if (!p.visible || p.left || p.floor !== me.floor) continue;

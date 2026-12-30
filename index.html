@@ -2,21 +2,33 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Are You a Human?</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-  html, body { height: 100%; overflow: hidden; background: #070b1e; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #fff; }
-  /* Landscape immediately on portrait phones: rotate the whole app, no prompt, no fullscreen. */
-  #app { position: absolute; inset: 0; }
+  :root { --vw: 100vw; --vh: 100vh; --vw: 100dvw; --vh: 100dvh; }
+  html, body { width: var(--vw); height: var(--vh); overflow: hidden; background: #070b1e; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #fff; }
+  body { position: fixed; inset: 0; }
+  /* Landscape immediately on portrait phones: rotate the whole app, no prompt, no fullscreen.
+     Stage is centred then rotated, with width/height swapped, so it exactly fills the
+     visible viewport (JS sets --vw/--vh from visualViewport, dodging browser-chrome vh bugs). */
+  #app { position: fixed; top: 0; left: 0; width: var(--vw); height: var(--vh); }
   @media (orientation: portrait) {
-    #app { width: 100vh; height: 100vw; transform: rotate(90deg); transform-origin: top left; left: 100vw; }
+    #app {
+      width: var(--vh); height: var(--vw);
+      left: calc((var(--vw) - var(--vh)) / 2);
+      top: calc((var(--vh) - var(--vw)) / 2);
+      transform: rotate(90deg); transform-origin: center center;
+    }
   }
-  .screen { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; padding: 16px; overflow-y: auto; }
+  .screen { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: flex-start; padding: 16px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .screen > * { flex: none; }
+  .screen > :first-child { margin-top: auto; }
+  .screen > :last-child { margin-bottom: auto; }
   .screen.on { display: flex; }
-  h1 { font-size: clamp(28px, 6vw, 52px); text-align: center; }
-  .sub { opacity: .85; text-align: center; margin: 8px 0 18px; max-width: 560px; }
-  input[type=text] { font-size: 18px; padding: 12px 14px; border-radius: 12px; border: 2px solid #475569; background: #0f172a; color: #fff; width: min(320px, 80vw); text-align: center; text-transform: none; }
+  h1 { font-size: clamp(28px, 7vmin, 52px); text-align: center; }
+  .sub { opacity: .85; text-align: center; margin: 8px 0 18px; max-width: min(560px, 94vmax); }
+  input[type=text] { font-size: 18px; padding: 12px 14px; border-radius: 12px; border: 2px solid #475569; background: #0f172a; color: #fff; width: min(320px, 72vmax); text-align: center; text-transform: none; }
   input.code { text-transform: uppercase; letter-spacing: 4px; font-weight: 700; }
   button { font-size: 17px; font-weight: 700; padding: 13px 26px; border: none; border-radius: 999px; cursor: pointer; background: #7c3aed; color: #fff; }
   button:active { transform: scale(.97); }
@@ -24,7 +36,7 @@
   button:disabled { opacity: .4; cursor: default; }
   .row { display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap; margin: 8px 0; }
   .err { color: #fca5a5; min-height: 22px; font-weight: 600; text-align: center; }
-  #lobbyCode { font-size: clamp(30px, 7vw, 48px); font-weight: 900; letter-spacing: 8px; background: #1e293b; padding: 8px 22px; border-radius: 16px; }
+  #lobbyCode { font-size: clamp(30px, 9vmin, 48px); font-weight: 900; letter-spacing: 8px; background: #1e293b; padding: 8px 22px; border-radius: 16px; }
   .colors { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; max-width: 560px; }
   .swatch { width: 44px; height: 44px; border-radius: 50%; border: 3px solid transparent; cursor: pointer; position: relative; }
   .swatch.mine { border-color: #fff; box-shadow: 0 0 0 3px #7c3aed; }
@@ -52,8 +64,11 @@
   #revealBtn:disabled { background: #475569; }
   .smallbtn { padding: 8px 15px; font-size: 13px; }
   #menuBtn { top: 8px; right: 8px; width: 40px; height: 40px; border-radius: 50%; padding: 0; background: #000a; font-size: 20px; z-index: 8; }
-  .overlay { position: absolute; inset: 0; z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: center; background: #070b1ee8; padding: 18px; text-align: center; overflow-y: auto; }
+  .overlay { position: absolute; inset: 0; z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: flex-start; background: #070b1ee8; padding: 18px; text-align: center; overflow-y: auto; }
   .overlay.on { display: flex; }
+  .overlay > * { flex: none; }
+  .overlay > :first-child { margin-top: auto; }
+  .overlay > :last-child { margin-bottom: auto; }
   .voteGrid { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; max-width: 720px; margin: 14px 0; }
   .voteCard { background: #1e293b; border: 3px solid transparent; border-radius: 16px; padding: 14px 18px; min-width: 120px; cursor: pointer; font-weight: 700; }
   .voteCard.picked { border-color: #f59e0b; }
@@ -68,6 +83,34 @@
   progress { width: 100%; height: 22px; }
   .clueList { text-align: left; max-width: 520px; width: 94%; }
   .clueList li { margin: 6px 0 6px 20px; }
+  /* Short stage (rotated portrait phone / landscape phone): compact so everything fits */
+  @media (orientation: portrait), (max-height: 500px) {
+    .screen { padding: 10px 14px; }
+    #homeScreen > div:first-child, #roleOverlay > div:first-child, #resultOverlay > div:first-child { font-size: 34px !important; line-height: 1.1; }
+    h1 { font-size: clamp(24px, 8vmin, 36px); }
+    .sub { font-size: 14px; margin: 5px 0 10px; }
+    input[type=text] { font-size: 16px; padding: 9px 12px; }
+    button { font-size: 15px; padding: 10px 22px; }
+    .row { margin: 5px 0; }
+    .err { min-height: 18px; font-size: 14px; }
+    #lobbyCode { font-size: 32px; padding: 4px 18px; }
+    .swatch { width: 36px; height: 36px; }
+    .colors { max-width: 480px; gap: 6px; }
+    .pchip { padding: 4px 11px 4px 6px; font-size: 14px; }
+    select { font-size: 14px; padding: 7px; }
+    #lobbyScreen .sub { margin: 4px 0 6px; }
+    #minimap { width: 72px; height: 72px; top: 48px; }
+    #joy { width: 92px; height: 92px; left: 12px; bottom: 12px; }
+    #revealBtn { width: 76px; height: 76px; font-size: 15px; }
+    #actions { right: 10px; bottom: 10px; gap: 6px; }
+    .pill { font-size: 12px; padding: 4px 10px; }
+    #timerPill { font-size: 16px; }
+    #banner { top: 46px; padding: 7px 16px; }
+    #clueToast { top: 88px; padding: 7px 14px; }
+    .voteCard { padding: 10px 14px; min-width: 104px; }
+    #starsArea { height: 170px; }
+    .mtile { width: 54px; height: 54px; font-size: 25px; }
+  }
 </style>
 </head>
 <body>
