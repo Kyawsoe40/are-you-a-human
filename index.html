@@ -14,7 +14,7 @@
     --sa-t: env(safe-area-inset-top, 0px); --sa-b: env(safe-area-inset-bottom, 0px); }
   @media (min-width: 500px) and (min-height: 500px) { :root { --hud-x: 32px; --hud-y: 30px; } }
   @media (min-width: 700px) and (min-height: 600px) { :root { --hud-x: 44px; --hud-y: 40px; } }
-  html, body { width: var(--vw); height: var(--vh); overflow: hidden; background: #070b1e; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #fff; }
+  html, body { width: var(--vw); height: var(--vh); overflow: hidden; background: radial-gradient(1100px 700px at 50% -10%, #312e81 0%, #141b3d 45%, #070b1e 100%); font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #fff; }
   body { position: fixed; inset: 0; }
   /* Home/lobby stay in normal portrait so the on-screen keyboard matches the UI.
      Only actual gameplay rotates to landscape on portrait phones (she holds the
@@ -49,9 +49,9 @@
   .sub { opacity: .85; text-align: center; margin: 8px 0 18px; max-width: min(560px, 94%); }
   input[type=text] { font-size: 18px; padding: 12px 14px; border-radius: 12px; border: 2px solid #475569; background: #0f172a; color: #fff; width: min(360px, 100%); text-align: center; text-transform: none; }
   input.code { text-transform: uppercase; letter-spacing: 4px; font-weight: 700; }
-  button { font-size: 17px; font-weight: 700; padding: 13px 26px; border: none; border-radius: 999px; cursor: pointer; background: #7c3aed; color: #fff; }
+  button { font-size: 17px; font-weight: 800; padding: 13px 26px; border: 2px solid rgba(255,255,255,.35); border-bottom-width: 5px; border-radius: 999px; cursor: pointer; background: linear-gradient(180deg,#8b5cf6,#6d28d9); color: #fff; box-shadow: 0 5px 16px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.4); text-shadow: 0 1px 2px rgba(0,0,0,.35); }
   button:active { transform: scale(.97); }
-  button.secondary { background: #1e293b; border: 2px solid #475569; }
+  button.secondary { background: linear-gradient(180deg,#334155,#1e293b); border: 2px solid #64748b; border-bottom-width: 5px; }
   button:disabled { opacity: .4; cursor: default; }
   .row { display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap; margin: 8px 0; }
   .err { color: #fca5a5; min-height: 22px; font-weight: 600; text-align: center; }
@@ -71,18 +71,22 @@
   #cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
   .hud { position: absolute; z-index: 5; }
   #hudTop { top: calc(var(--hud-y) + var(--sa-t)); left: calc(var(--hud-x) + var(--sa-l)); right: calc(var(--hud-x) + var(--sa-r)); display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; }
-  .pill { background: #000a; border-radius: 999px; padding: 5px 12px; font-weight: 700; font-size: 13px; }
+  .pill { background: linear-gradient(180deg,rgba(30,41,59,.92),rgba(2,6,23,.88)); border: 2px solid rgba(255,255,255,.4); border-radius: 999px; padding: 6px 14px; font-weight: 800; font-size: 13px; box-shadow: 0 4px 12px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.35); text-shadow: 0 1px 2px rgba(0,0,0,.6); }
   #timerPill { font-size: 19px; }
-  #banner { top: calc(var(--hud-y) + var(--sa-t) + 62px); left: 50%; transform: translateX(-50%); background: #f59e0b; color: #111; font-weight: 800; padding: 10px 20px; border-radius: 999px; display: none; max-width: 90%; text-align: center; z-index: 9; }
-  #clueToast { top: calc(var(--hud-y) + var(--sa-t) + 110px); left: 50%; transform: translateX(-50%); background: #0ea5e9; color: #fff; font-weight: 700; padding: 9px 18px; border-radius: 999px; display: none; max-width: 90%; text-align: center; z-index: 9; }
-  #minimap { top: calc(var(--hud-y) + var(--sa-t) + 58px); right: calc(var(--hud-x) + var(--sa-r)); width: 104px; height: 104px; border-radius: 50%; background: #0008; border: 2px solid #ffffff55; box-shadow: 0 2px 10px #0008; }
-  #joy { left: calc(var(--hud-x) + var(--sa-l)); bottom: calc(var(--hud-y) + var(--sa-b)); width: 124px; height: 124px; border-radius: 50%; background: #ffffff22; border: 2px solid #ffffff44; touch-action: none; }
-  #joyKnob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px; border-radius: 50%; background: #ffffffcc; display: grid; place-items: center; font-size: 22px; }
+  #banner { top: calc(var(--hud-y) + var(--sa-t) + 62px); left: 50%; transform: translateX(-50%); background: linear-gradient(180deg,#fbbf24,#f59e0b); border: 2px solid rgba(255,255,255,.7); color: #111; font-weight: 900; padding: 10px 20px; border-radius: 999px; display: none; max-width: 90%; text-align: center; z-index: 9; box-shadow: 0 6px 18px rgba(0,0,0,.5); }
+  @keyframes popIn { 0% { transform: translateX(-50%) translateY(-26px) scale(.85); opacity: 0; }
+    60% { transform: translateX(-50%) translateY(3px) scale(1.04); opacity: 1; }
+    100% { transform: translateX(-50%) translateY(0) scale(1); opacity: 1; } }
+  .pop-in { animation: popIn .38s cubic-bezier(.2,1.4,.4,1); }
+  #clueToast { top: calc(var(--hud-y) + var(--sa-t) + 110px); left: 50%; transform: translateX(-50%); background: linear-gradient(180deg,#38bdf8,#0284c7); border: 2px solid rgba(255,255,255,.7); color: #fff; font-weight: 800; padding: 9px 18px; border-radius: 999px; display: none; max-width: 90%; text-align: center; z-index: 9; box-shadow: 0 6px 18px rgba(0,0,0,.5); text-shadow: 0 1px 2px rgba(0,0,0,.4); }
+  #minimap { top: calc(var(--hud-y) + var(--sa-t) + 58px); right: calc(var(--hud-x) + var(--sa-r)); width: 108px; height: 108px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, rgba(51,65,85,.95), rgba(2,6,23,.92)); border: 3px solid rgba(255,255,255,.65); box-shadow: 0 6px 18px rgba(0,0,0,.55), inset 0 0 0 3px rgba(0,0,0,.35); }
+  #joy { left: calc(var(--hud-x) + var(--sa-l)); bottom: calc(var(--hud-y) + var(--sa-b)); width: 124px; height: 124px; border-radius: 50%; background: radial-gradient(circle at 50% 42%, rgba(255,255,255,.28), rgba(2,6,23,.45) 72%); border: 3px solid rgba(255,255,255,.55); box-shadow: 0 6px 18px rgba(0,0,0,.5), inset 0 2px 8px rgba(255,255,255,.25); touch-action: none; }
+  #joyKnob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px; border-radius: 50%; background: radial-gradient(circle at 35% 28%, #ffffff, #cbd5e1 70%, #94a3b8); border: 2px solid rgba(255,255,255,.8); box-shadow: 0 5px 14px rgba(0,0,0,.5), inset 0 -4px 8px rgba(0,0,0,.18); display: grid; place-items: center; font-size: 22px; }
   #actions { right: calc(var(--hud-x) + var(--sa-r)); bottom: calc(var(--hud-y) + var(--sa-b)); display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
-  #revealBtn { width: 98px; height: 98px; border-radius: 50%; background: #be123c; font-size: 19px; box-shadow: 0 4px 14px #0009; }
-  #revealBtn:disabled { background: #475569; }
-  .smallbtn { padding: 10px 18px; font-size: 15px; }
-  #menuBtn { top: calc(var(--hud-y) + var(--sa-t)); right: calc(var(--hud-x) + var(--sa-r)); width: 46px; height: 46px; border-radius: 50%; padding: 0; background: #000a; font-size: 20px; z-index: 8; }
+  #revealBtn { width: 100px; height: 100px; border-radius: 50%; background: radial-gradient(circle at 35% 28%, #fb7185, #e11d48 55%, #9f1239); border: 3px solid rgba(255,255,255,.75); border-bottom-width: 6px; font-size: 19px; font-weight: 900; box-shadow: 0 8px 22px rgba(0,0,0,.55), inset 0 2px 6px rgba(255,255,255,.45); }
+  #revealBtn:disabled { background: radial-gradient(circle at 35% 28%, #94a3b8, #475569 70%); }
+  .smallbtn { padding: 10px 18px; font-size: 15px; box-shadow: 0 5px 14px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.45); }
+  #menuBtn { top: calc(var(--hud-y) + var(--sa-t)); right: calc(var(--hud-x) + var(--sa-r)); width: 48px; height: 48px; border-radius: 50%; padding: 0; background: radial-gradient(circle at 35% 28%, rgba(71,85,105,.95), rgba(2,6,23,.92)); border: 2px solid rgba(255,255,255,.55); border-bottom-width: 4px; font-size: 20px; z-index: 8; }
   .overlay { position: absolute; inset: 0; z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: flex-start; background: #070b1ee8; padding: 18px; text-align: center; overflow-y: auto; }
   .overlay.on { display: flex; }
   .overlay > * { flex: none; }

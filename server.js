@@ -141,29 +141,143 @@ function endGame(lobby, winner, reason) {
 function eliminate(lobby, target, cause) {
   target.alive = false; target.power = null; target.mission = null;
   broadcastEvent(lobby, {
-    kind: 'out', name: target.name, role: target.role, cause,
+    kind: 'out', id: target.id, name: target.name, role: target.role, cause,
+    x: Math.round(target.x), y: Math.round(target.y), floor: target.floor,
     text: `${target.name} (${target.role === 'human' ? 'a human' : 'an alien'} is out)!`
   });
   if (!checkWin(lobby)) broadcast(lobby);
 }
 
 // ---------------------------------------------------------------- clues
+// Clues are deliberately VAGUE — never an exact colour, never a name, never
+// an exact room. They use colour families (warm/cool/bright/dark/pastel/…),
+// antenna ranges/comparisons, negatives, and floor/area sightings, so the
+// player still has to deduce. Every clue is truthful, non-repeating per
+// player, and (when possible) matches at least TWO living suspects, so it
+// can never point at one player by itself.
+const COLOR_FAMILIES = {
+  Red: ['warm', 'bright'], Pink: ['warm', 'pastel', 'light'],
+  Orange: ['warm', 'bright'], Yellow: ['warm', 'bright', 'light'],
+  Lime: ['cool', 'bright', 'light'], Green: ['cool', 'bright'],
+  Mint: ['cool', 'pastel', 'light'], Cyan: ['cool', 'bright', 'light'],
+  Blue: ['cool'], Purple: ['cool', 'bright'], Violet: ['cool', 'dark', 'bright'],
+  Brown: ['warm', 'dark'], White: ['light', 'neutral'],
+  Grey: ['light', 'neutral'], Black: ['dark', 'neutral']
+};
+const FAMILY_WORDS = ['warm', 'cool', 'bright', 'dark', 'pastel', 'light', 'neutral'];
+const familiesOf = (p) => COLOR_FAMILIES[p.color] || [];
+
 function makeClue(lobby, me) {
-  const humans = [...lobby.players.values()].filter(p => p.role === 'human');
-  const aliens = [...lobby.players.values()].filter(p => p.role === 'alien' && p.id !== me.id);
+  const alive = alivePlayers(lobby);
+  const suspects = alive.filter(p => p.id !== me.id);
+  // Clues describe a living human other than the collector (if the collector
+  // is the only human, there is nobody to hint about — generic line below).
+  const humans = alive.filter(p => p.role === 'human' && p.id !== me.id);
   const options = [];
+  const seen = new Set();
+  const add = (key, text, weight, test) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    options.push({ key, text, weight, matches: suspects.filter(test).length });
+  };
+  const famTest = (f) => (p) => familiesOf(p).includes(f);
+  // antenna ranges (never the exact count on its own)
+  const rangesFor = (n) => n === 1
+    ? [{ key: 'ant<3', phrase: 'fewer than three antennae', test: p => p.antennae < 3 }]
+    : n === 2
+      ? [{ key: 'ant<3', phrase: 'fewer than three antennae', test: p => p.antennae < 3 },
+         { key: 'ant>1', phrase: 'more than one antenna', test: p => p.antennae > 1 }]
+      : [{ key: 'ant>1', phrase: 'more than one antenna', test: p => p.antennae > 1 },
+         { key: 'ant>=2', phrase: 'two or three antennae', test: p => p.antennae >= 2 }];
+
   for (const h of humans) {
-    options.push({ key: 'ant' + h.antennae, text: `A human has ${h.antennae} antenna${h.antennae === 1 ? '' : 'e'}.` });
-    if (h.color) options.push({ key: 'col' + h.color, text: `A human is wearing ${h.color}.` });
-    if (h.alive) {
-      const room = S.roomAt(lobby.settings.planet, h.floor, h.x, h.y);
-      options.push({ key: 'loc' + h.id + room.name + h.floor, text: `A human was spotted in the ${room.name} on Floor ${h.floor + 1}.` });
+    for (const f of familiesOf(h)) {
+      add('fam:' + f, `A human is wearing a ${f} colour.`, 3, famTest(f));
+      for (const r of rangesFor(h.antennae)) {
+        add(`combo:${f}:${r.key}`,
+          `A human in a ${f} colour has ${r.phrase}.`, 3,
+          p => famTest(f)(p) && r.test(p));
+      }
+      add(`combo:${f}:floor${h.floor}`,
+        `A human in a ${f} colour was seen somewhere on Floor ${h.floor + 1}.`, 2,
+        p => famTest(f)(p) && p.floor === h.floor);
     }
-    if (h.color) options.push({ key: 'combo' + h.id, text: `The ${h.color} alien has ${h.antennae} antenna${h.antennae === 1 ? '' : 'e'}.` });
+    for (const r of rangesFor(h.antennae)) {
+      add('ant:' + r.key, `A human has ${r.phrase}.`, 3, r.test);
+      add(`combo:${r.key}:floor${h.floor}`,
+        `A human with ${r.phrase} was seen somewhere on Floor ${h.floor + 1}.`, 2,
+        p => r.test(p) && p.floor === h.floor);
+    }
+    // antenna comparison with the collector
+    if (h.antennae > me.antennae) {
+      add('antcmp:more', 'A human has more antennae than you.', 2, p => p.antennae > me.antennae);
+    } else if (h.antennae < me.antennae) {
+      add('antcmp:fewer', 'A human has fewer antennae than you.', 2, p => p.antennae < me.antennae);
+    } else {
+      add('antcmp:close', 'A human has an antenna count close to yours.', 2,
+        p => Math.abs(p.antennae - me.antennae) <= 1);
+    }
+    // vague sightings: floor, and which half of it — never the room
+    add('loc:floor' + h.floor, `A human was seen somewhere on Floor ${h.floor + 1}.`, 2,
+      p => p.floor === h.floor);
+    const half = Math.abs(h.y) >= Math.abs(h.x)
+      ? { key: h.y < 0 ? 'north' : 'south', word: h.y < 0 ? 'northern' : 'southern', test: p => (h.y < 0 ? p.y < 0 : p.y >= 0) }
+      : { key: h.x < 0 ? 'west' : 'east', word: h.x < 0 ? 'western' : 'eastern', test: p => (h.x < 0 ? p.x < 0 : p.x >= 0) };
+    add(`loc:${half.key}${h.floor}`,
+      `A human was seen in the ${half.word} half of Floor ${h.floor + 1}.`, 2,
+      p => p.floor === h.floor && half.test(p));
   }
-  for (const a of aliens) options.push({ key: 'not' + a.id, text: `${a.name} is NOT a human.` });
+  // negatives — only when true of EVERY living human, so they safely
+  // eliminate a whole group instead of naming anyone
+  const allHumans = alive.filter(p => p.role === 'human');
+  if (humans.length && allHumans.length) {
+    for (const f of FAMILY_WORDS) {
+      if (allHumans.every(h => !familiesOf(h).includes(f))) {
+        add('notfam:' + f, `No human is wearing a ${f} colour.`, 1, p => !famTest(f)(p));
+      }
+    }
+    if (allHumans.every(h => h.antennae < 3)) {
+      add('notant:3', 'No human has three antennae.', 1, p => p.antennae < 3);
+    }
+    if (allHumans.every(h => h.antennae > 1)) {
+      add('notant:1', 'No human has only one antenna.', 1, p => p.antennae > 1);
+    }
+    if (allHumans.every(h => h.antennae !== 2)) {
+      add('notant:2', 'No human has exactly two antennae.', 1, p => p.antennae !== 2);
+    }
+  }
+
   const fresh = options.filter(o => !me.clueKeys.has(o.key));
-  const chosen = fresh.length ? pick(fresh) : { key: 'again' + now(), text: 'The stars are silent… try another clue.' };
+  const lateGame = alive.length <= 4;
+  // Prefer clues that narrow the field but still fit 2+ suspects; then any
+  // 2+-match clue; only in the late game may a clue fit a single suspect.
+  const tiers = [
+    fresh.filter(o => o.matches >= 2 && o.matches < suspects.length),
+    fresh.filter(o => o.matches >= 2),
+    lateGame ? fresh.filter(o => o.matches >= 1) : []
+  ];
+  const pool = tiers.find(t => t.length) || [];
+  let chosen;
+  if (pool.length) {
+    let total = 0;
+    for (const o of pool) total += o.weight;
+    let roll = Math.random() * total;
+    chosen = pool[pool.length - 1];
+    for (const o of pool) { roll -= o.weight; if (roll <= 0) { chosen = o; break; } }
+  } else {
+    // Nothing vague enough / nothing fresh: a flavour line that gives
+    // nothing away, still non-repeating while the pool lasts.
+    const generic = [
+      'The humans are hiding in plain sight…',
+      'Someone here is not what they seem.',
+      'Trust no antenna. Watch how they move.',
+      'The disguise is good — but not perfect.',
+      'A human walked these halls recently.',
+      'The stars are silent… try another clue.'
+    ].filter(t => !me.clueKeys.has('generic:' + t));
+    const text = generic.length ? pick(generic) : 'The stars are silent… try another clue.';
+    chosen = { key: 'generic:' + text, text };
+  }
   me.clueKeys.add(chosen.key);
   me.clues.unshift(chosen.text);
   if (me.clues.length > 30) me.clues.pop();

@@ -27,20 +27,26 @@
   var PLANETS = {
     zorvia: {
       name: 'Planet Zorvia', theme: 'Crystal / Ice', shape: 'wedge',
-      bg: '#081a2e', floor: '#a8d4ef', floorAlt: '#8fc3e8', corridor: '#6fb3dd',
-      hub: '#e6f5fe', room: '#f2fbff', wall: '#1d6fd1', accent: '#0ea5e9', text: '#0c4a6e', decor: '#ffffff', decor2: '#38bdf8', icon: '❄️',
+      bg: '#0a1626', plaza: '#12283f', floor: '#a8c9e2', floorAlt: '#93b9d9', corridor: '#a8c9e2',
+      hub: '#eaf6fd', room: '#d9f2ec', wall: '#2b5a86', trim: '#22b8d8', accent: '#0ea5e9', text: '#173a63', decor: '#ffffff', decor2: '#38bdf8', icon: '❄️',
+      roomColors: ['#cfe8f7', '#d9f2ec', '#e3e9fb', '#cfeef2', '#dceffb', '#e8f6f0', '#d2e6f8', '#e6f0fd'],
+      label: 'rgba(23,58,99,0.62)', bigNum: 'rgba(43,90,134,0.14)', line: 'rgba(43,90,134,0.22)',
       roomsByFloor: [['Crystal Garden', 'Ice Observatory', 'Frost Library', 'Glacier Gym', 'Snow Nursery', 'Prism Market', 'Aurora Tower', 'Frozen UFO Bay'], ['Icicle Arcade', 'Blizzard Kitchen', 'Crystal Chapel', 'Frozen Engine Room', 'Aurora Balcony', 'Diamond Vault'], ['Glacier Lab', 'Snowflake Studio', 'Ice Cave', 'Prism Observatory', 'Frost Greenhouse', 'Aurora Lounge', 'Crystal Dock']]
     },
     lunaris: {
       name: 'Planet Lunaris', theme: 'Moon / Night', shape: 'bubble',
-      bg: '#04060f', floor: '#182740', floorAlt: '#22365a', corridor: '#3d5a85',
-      hub: '#5b7bab', room: '#31496e', wall: '#e2e8f0', accent: '#fde68a', text: '#f1f5f9', decor: '#0b1526', decor2: '#fde68a', icon: '🌙',
+      bg: '#05070f', plaza: '#0d1428', floor: '#1a2440', floorAlt: '#222f52', corridor: '#171f38',
+      hub: '#2e3a5f', room: '#263154', wall: '#0c1226', trim: '#c9d6ee', accent: '#fde68a', text: '#f1f5f9', decor: '#0b1526', decor2: '#fde68a', icon: '🌙',
+      roomColors: ['#263154', '#1f2a4c', '#2b375c', '#232f52', '#28345a', '#212e50', '#2e3a60', '#253158'],
+      label: 'rgba(226,232,255,0.45)', bigNum: 'rgba(255,255,255,0.09)', line: 'rgba(201,214,238,0.22)',
       roomsByFloor: [['Moon Market', 'Crater Café', 'Lunar Library', 'Gravity Gym', 'Star Nursery', 'Meteor Lab', 'Eclipse Hall', 'Moon UFO Bay'], ['Tide Arcade', 'Moonlight Kitchen', 'Eclipse Chapel', 'Lunar Engine Room', 'Star Balcony', 'Moonstone Vault'], ['Crater Lab', 'Moonbeam Studio', 'Dark Side Cave', 'Eclipse Observatory', 'Lunar Greenhouse', 'Starlight Lounge', 'Moon Dock']]
     },
     nebulon: {
       name: 'Planet Nebulon', theme: 'Nebula / Space', shape: 'oval',
-      bg: '#12022b', floor: '#2c0a57', floorAlt: '#3d1280', corridor: '#6d28b8',
-      hub: '#8b46e8', room: '#571f9e', wall: '#f5b8ff', accent: '#f472b6', text: '#fdf4ff', decor: '#ffffff', decor2: '#f472b6', icon: '✨',
+      bg: '#0d0618', plaza: '#1a0f30', floor: '#341a5c', floorAlt: '#42236e', corridor: '#2c1a4d',
+      hub: '#40256b', room: '#4d2769', wall: '#1e0f3d', trim: '#ff9ad5', accent: '#f472b6', text: '#fdf4ff', decor: '#ffffff', decor2: '#f472b6', icon: '✨',
+      roomColors: ['#4d2769', '#5f2d72', '#402d78', '#6b3268', '#4a2d80', '#5a2964', '#3d347d', '#652f79'],
+      label: 'rgba(255,214,245,0.48)', bigNum: 'rgba(255,255,255,0.09)', line: 'rgba(255,154,213,0.24)',
       roomsByFloor: [['Nebula Library', 'Meteor Café', 'Star Observatory', 'Gravity Gym', 'Alien Nursery', 'Signal Tower', 'Crystal Ring', 'UFO Bay'], ['Comet Arcade', 'Nebula Kitchen', 'Star Chapel', 'Warp Engine Room', 'Galaxy Balcony', 'Stardust Vault'], ['Nebula Lab', 'Supernova Studio', 'Void Cave', 'Galaxy Observatory', 'Alien Greenhouse', 'Starlight Lounge', 'Nebula Dock']]
     }
   };
