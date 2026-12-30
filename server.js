@@ -70,7 +70,8 @@ function makePlayer(name) {
     color: null, antennae: 1 + rand(3), role: null, alive: true, left: false,
     x: 0, y: 0, floor: 0, power: null, everHadPower: false,
     revealReadyAt: 0, speedUntil: 0, invisibleUntil: 0, meetingsLeft: 1,
-    clues: [], clueKeys: new Set(), mission: null, connected: true, ws: null, seq: -1
+    clues: [], clueKeys: new Set(), mission: null, connected: true, ws: null, seq: -1,
+    hiddenIn: null, hideCooldownUntil: 0
   };
 }
 
@@ -90,9 +91,10 @@ function stateFor(lobby, me) {
   const revealAll = lobby.phase === 'ended';
   const players = [...lobby.players.values()].map(p => {
     const isMe = p.id === me.id;
+    const sightR = me.hiddenIn ? 260 : S.VISION_R; // peephole view while hiding
     const visible = isMe || lobby.phase === 'lobby' || lobby.phase === 'meeting' ||
       lobby.phase === 'finalvote' || revealAll ||
-      (p.floor === me.floor && Math.hypot(p.x - me.x, p.y - me.y) <= S.VISION_R && p.invisibleUntil <= now());
+      (!p.hiddenIn && p.floor === me.floor && Math.hypot(p.x - me.x, p.y - me.y) <= sightR && p.invisibleUntil <= now());
     const o = {
       id: p.id, name: p.name, color: p.color, antennae: p.antennae,
       alive: p.alive, left: p.left, connected: p.connected, isHost: p.id === lobby.hostId,
@@ -105,6 +107,8 @@ function stateFor(lobby, me) {
       o.revealIn = Math.max(0, p.revealReadyAt - now());
       o.speedIn = Math.max(0, p.speedUntil - now());
       o.invisibleIn = Math.max(0, p.invisibleUntil - now());
+      o.hiddenIn = p.hiddenIn;
+      o.hideCooldownIn = Math.max(0, p.hideCooldownUntil - now());
     }
     if (!p.alive || revealAll) o.role = p.role; // dead players' roles are public
     return o;
@@ -139,7 +143,7 @@ function endGame(lobby, winner, reason) {
 }
 
 function eliminate(lobby, target, cause) {
-  target.alive = false; target.power = null; target.mission = null;
+  target.alive = false; target.power = null; target.mission = null; target.hiddenIn = null;
   broadcastEvent(lobby, {
     kind: 'out', id: target.id, name: target.name, role: target.role, cause,
     x: Math.round(target.x), y: Math.round(target.y), floor: target.floor,
@@ -302,6 +306,7 @@ function startGame(lobby) {
     p.alive = true; p.power = null; p.everHadPower = false; p.meetingsLeft = 1;
     p.clues = []; p.clueKeys = new Set(); p.mission = null;
     p.revealReadyAt = now() + 10000; p.speedUntil = 0; p.invisibleUntil = 0; p.seq = -1;
+    p.hiddenIn = null; p.hideCooldownUntil = 0;
   });
   lobby.clueTaken.clear(); lobby.votes.clear(); lobby.winner = null; lobby.winReason = '';
   lobby.phase = 'playing';
@@ -320,7 +325,7 @@ function startVote(lobby, kind) {
     // gather everyone alive at the Floor 2 hub
     alivePlayers(lobby).forEach((p, i) => {
       const a = (i / Math.max(1, alivePlayers(lobby).length)) * Math.PI * 2;
-      p.x = Math.cos(a) * 150; p.y = Math.sin(a) * 150; p.floor = 1; p.mission = null;
+      p.x = Math.cos(a) * 150; p.y = Math.sin(a) * 150; p.floor = 1; p.mission = null; p.hiddenIn = null;
     });
   }
   broadcast(lobby);
@@ -440,7 +445,7 @@ wss.on('connection', (ws) => {
         break;
       }
       case 'move': {
-        if (!lobby || lobby.phase !== 'playing' || !me.alive) return;
+        if (!lobby || lobby.phase !== 'playing' || !me.alive || me.hiddenIn) return;
         if (typeof m.seq === 'number' && m.seq <= me.seq) return; // stale
         me.seq = m.seq;
         const nx = Number(m.x), ny = Number(m.y), nf = [0, 1, 2].includes(m.floor) ? m.floor : me.floor;
@@ -466,10 +471,10 @@ wss.on('connection', (ws) => {
         break;
       }
       case 'reveal': {
-        if (!lobby || lobby.phase !== 'playing' || !me.alive) return;
+        if (!lobby || lobby.phase !== 'playing' || !me.alive || me.hiddenIn) return;
         if (now() < me.revealReadyAt) return fail('Reveal is on cooldown.');
         const targets = alivePlayers(lobby).filter(p => p.id !== me.id && p.floor === me.floor &&
-          Math.hypot(p.x - me.x, p.y - me.y) <= S.REVEAL_RANGE && p.invisibleUntil <= now());
+          Math.hypot(p.x - me.x, p.y - me.y) <= S.REVEAL_RANGE && p.invisibleUntil <= now() && !p.hiddenIn);
         if (!targets.length) return fail('Nobody close enough to reveal.');
         targets.sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y));
         const target = targets[0];
@@ -488,7 +493,7 @@ wss.on('connection', (ws) => {
         break;
       }
       case 'missionStart': {
-        if (!lobby || lobby.phase !== 'playing' || !me.alive) return;
+        if (!lobby || lobby.phase !== 'playing' || !me.alive || me.hiddenIn) return;
         const st = S.missionStations(lobby.settings.planet, me.floor)
           .find(s => s.id === m.station && Math.hypot(s.x - me.x, s.y - me.y) < 90);
         if (!st) return fail('Go to a mission station first.');
@@ -508,15 +513,51 @@ wss.on('connection', (ws) => {
       }
       case 'missionCancel': if (me) me.mission = null; break;
       case 'power': {
-        if (!lobby || lobby.phase !== 'playing' || !me.alive || !me.power) return;
+        if (!lobby || lobby.phase !== 'playing' || !me.alive || !me.power || me.hiddenIn) return;
         if (me.power === 'Speed') { me.speedUntil = now() + 8000; me.power = null; }
         else if (me.power === 'Invisible') { me.invisibleUntil = now() + 8000; me.power = null; }
         else return fail(`${me.power} activates automatically.`);
         broadcast(lobby);
         break;
       }
-      case 'meeting': {
+      case 'hide': {
         if (!lobby || lobby.phase !== 'playing' || !me.alive) return;
+        const spots = S.hideSpots(lobby.settings.planet, me.floor);
+        if (me.hiddenIn) {
+          // come out: step in front of the doors, brief re-hide cooldown
+          const spot = spots.find(s => s.id === me.hiddenIn);
+          me.hiddenIn = null; me.hideCooldownUntil = now() + 4000;
+          if (spot) {
+            const fx = spot.x + Math.cos(spot.angle) * 58, fy = spot.y + Math.sin(spot.angle) * 58;
+            if (S.walkable(lobby.settings.planet, me.floor, fx, fy)) { me.x = fx; me.y = fy; }
+          }
+          send(me, { t: 'hideFx', hidden: false });
+          broadcast(lobby);
+          return;
+        }
+        if (now() < me.hideCooldownUntil) return fail('Wait a moment before hiding again.');
+        const spot = spots.find(s => Math.hypot(s.x - me.x, s.y - me.y) <= S.HIDE_RANGE);
+        if (!spot) return fail('Go to a wardrobe first.');
+        const occupant = alivePlayers(lobby).find(p => p.id !== me.id && p.hiddenIn === spot.id);
+        if (occupant) {
+          // Checking an occupied wardrobe EXPOSES whoever is inside!
+          occupant.hiddenIn = null; occupant.hideCooldownUntil = now() + 4000;
+          const fx = spot.x + Math.cos(spot.angle) * 58, fy = spot.y + Math.sin(spot.angle) * 58;
+          if (S.walkable(lobby.settings.planet, occupant.floor, fx, fy)) { occupant.x = fx; occupant.y = fy; }
+          send(occupant, { t: 'hideFx', hidden: false, exposed: true });
+          broadcastEvent(lobby, { kind: 'exposed',
+            text: `🚪 ${me.name} opened the ${spot.label} — ${occupant.name} was hiding inside!` });
+          broadcast(lobby);
+          return;
+        }
+        me.hiddenIn = spot.id; me.mission = null;
+        me.x = spot.x; me.y = spot.y;
+        send(me, { t: 'hideFx', hidden: true, label: spot.label });
+        broadcast(lobby);
+        break;
+      }
+      case 'meeting': {
+        if (!lobby || lobby.phase !== 'playing' || !me.alive || me.hiddenIn) return;
         const b = S.MEETING_BUTTON;
         if (me.floor !== b.floor || Math.hypot(b.x - me.x, b.y - me.y) > 110) return fail('Go to the red button on Floor 2.');
         if (me.meetingsLeft <= 0) return fail('You already used your meeting.');
@@ -535,7 +576,7 @@ wss.on('connection', (ws) => {
       }
       case 'leave': {
         if (!lobby) return;
-        me.left = true; me.connected = false;
+        me.left = true; me.connected = false; me.hiddenIn = null;
         const wasHost = lobby.hostId === me.id;
         if (wasHost) {
           const next = [...lobby.players.values()].find(p => !p.left);
@@ -553,7 +594,7 @@ wss.on('connection', (ws) => {
       case 'rematch': {
         if (!lobby || me.id !== lobby.hostId) return;
         lobby.phase = 'lobby'; lobby.winner = null; lobby.winReason = '';
-        for (const p of lobby.players.values()) { p.role = null; p.alive = true; p.power = null; }
+        for (const p of lobby.players.values()) { p.role = null; p.alive = true; p.power = null; p.hiddenIn = null; }
         broadcast(lobby);
         break;
       }

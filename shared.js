@@ -242,6 +242,27 @@
   }
   var MEETING_BUTTON = { floor: 1, x: 0, y: 0 }; // emergency button, Floor 2 cross centre
 
+  // Hiding places: 4 wardrobes/lockers/pods per floor, deep inside rooms
+  // (toward the outer wall, clear of clue/mission spots and doorways).
+  // Themed per planet. `angle` = direction the doors face (toward room door).
+  var HIDE_RANGE = 90;
+  var HIDE_LABELS = { zorvia: 'Ice Wardrobe', lunaris: 'Moon Locker', nebulon: 'Nebula Pod' };
+  function hideSpots(planetKey, floor) {
+    var rooms = roomsFor(planetKey, floor);
+    var idxs = floor === 0 ? [0, 2, 4, 6] : floor === 1 ? [0, 1, 3, 4] : [0, 2, 4, 6];
+    return idxs.map(function (ri, k) {
+      var room = rooms[ri];
+      var out = room.doorAngle + Math.PI, perp = room.doorAngle + Math.PI / 2;
+      return {
+        id: 'h' + floor + '-' + k, floor: floor, room: room.name,
+        label: HIDE_LABELS[planetKey] || 'Wardrobe',
+        x: room.cx + Math.cos(out) * 100 + Math.cos(perp) * 40,
+        y: room.cy + Math.sin(out) * 100 + Math.sin(perp) * 40,
+        angle: room.doorAngle
+      };
+    });
+  }
+
   return {
     WORLD_R: WORLD_R, HUB_R: HUB_R, ROOM_DIST: ROOM_DIST, PLAYER_R: PLAYER_R,
     VISION_R: VISION_R, REVEAL_RANGE: REVEAL_RANGE, PLAYER_SPEED: PLAYER_SPEED,
@@ -249,6 +270,7 @@
     roomsFor: roomsFor, roomNorm: roomNorm, doorPoint: doorPoint, walkable: walkable,
     slideMove: slideMove, roomAt: roomAt, clueSpots: clueSpots,
     missionStations: missionStations, stairs: stairs, MEETING_BUTTON: MEETING_BUTTON,
+    hideSpots: hideSpots, HIDE_RANGE: HIDE_RANGE,
     floorLayout: floorLayout,
     angDiff: angDiff, DOOR_HALF: DOOR_HALF
   };

@@ -59,7 +59,9 @@ const snd = {
   power: () => beep(440, .3, 'triangle', .16, 660),
   win: () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => beep(f, .25), i * 140)),
   lose: () => [392, 330, 262].forEach((f, i) => setTimeout(() => beep(f, .3), i * 170)),
-  step: () => beep(140 + Math.random() * 40, .05, 'triangle', .04)
+  step: () => beep(140 + Math.random() * 40, .05, 'triangle', .04),
+  hide: () => { beep(300, .28, 'sawtooth', .05, -140); setTimeout(() => beep(180, .12, 'square', .07), 240); },
+  exposed: () => { beep(880, .16, 'square', .13); setTimeout(() => beep(880, .16, 'square', .13), 190); setTimeout(() => beep(1174, .3, 'square', .13), 380); }
 };
 
 // ------------------------------------------------------------------ state
@@ -77,7 +79,7 @@ function geo(planetKey, floor) {
   return _geoCache[k] || (_geoCache[k] = {
     rooms: S.roomsFor(planetKey, floor), layout: S.floorLayout(planetKey, floor),
     clues: S.clueSpots(planetKey, floor), stations: S.missionStations(planetKey, floor),
-    stairs: S.stairs(floor)
+    stairs: S.stairs(floor), hideSpots: S.hideSpots(planetKey, floor)
   });
 }
 function roomNameAt(planetKey, floor, x, y) {
@@ -140,6 +142,12 @@ function onMsg(m) {
     }
     return;
   }
+  if (m.t === 'hideFx') {
+    if (m.hidden) { snd.hide(); toast(`🚪 Hiding in the ${m.label || 'wardrobe'}… nobody can see you.`); }
+    else if (m.exposed) { snd.exposed(); }
+    else snd.hide();
+    return;
+  }
   if (m.t === 'mission') { openMission(m.mission); return; }
   if (m.t === 'missionResult') {
     closeMission(); toast(m.text);
@@ -153,6 +161,7 @@ function onMsg(m) {
     if (ev.text) banner(ev.text);
     if (ev.kind === 'out') { snd.reveal(); revealFx(ev); }
     if (ev.kind === 'shield' || ev.kind === 'reflect') snd.shield();
+    if (ev.kind === 'exposed') snd.exposed();
     if (ev.kind === 'meeting' || ev.kind === 'timeup') snd.meeting();
     if (ev.kind === 'end') { /* results overlay handles sound */ }
     return;
@@ -282,24 +291,36 @@ function updateHud() {
   setText($('timerPill'), fmtTime(state.timeLeft));
   setText($('clueCount'), String(mine.clues ? mine.clues.length : 0));
   const revealBtn = $('revealBtn');
-  const rDis = !mine.alive || mine.revealIn > 0;
+  const rDis = !mine.alive || mine.revealIn > 0 || !!mine.hiddenIn;
   if (revealBtn.disabled !== rDis) revealBtn.disabled = rDis;
-  setText(revealBtn, !mine.alive ? 'Out 👻' : mine.revealIn > 0 ? `Reveal ${Math.ceil(mine.revealIn / 1000)}s` : 'Reveal!');
+  setText(revealBtn, !mine.alive ? 'Out 👻' : mine.hiddenIn ? 'Hidden 🚪' : mine.revealIn > 0 ? `Reveal ${Math.ceil(mine.revealIn / 1000)}s` : 'Reveal!');
+  const nearHide = nearestHideSpot();
+  const hideBtn = $('hideBtn');
+  setDisp(hideBtn, mine.alive && (mine.hiddenIn || nearHide) ? '' : 'none');
+  const hDis = !mine.hiddenIn && mine.hideCooldownIn > 0;
+  if (hideBtn.disabled !== hDis) hideBtn.disabled = hDis;
+  setText(hideBtn, mine.hiddenIn ? '🚪 Come out' : hDis ? `🚪 Hide ${Math.ceil(mine.hideCooldownIn / 1000)}s` : `🚪 Hide (${nearHide ? nearHide.label : 'wardrobe'})`);
   const nearStation = nearestStation();
-  setDisp($('missionBtn'), mine.alive && nearStation ? '' : 'none');
+  setDisp($('missionBtn'), mine.alive && !mine.hiddenIn && nearStation ? '' : 'none');
   if (nearStation) setText($('missionBtn'), `${nearStation.mission.icon} ${nearStation.mission.name}`);
   const b = S.MEETING_BUTTON;
   const nearButton = me.floor === b.floor && Math.hypot(b.x - me.x, b.y - me.y) < 110;
-  setDisp($('meetingBtn'), mine.alive && nearButton ? '' : 'none');
+  setDisp($('meetingBtn'), mine.alive && !mine.hiddenIn && nearButton ? '' : 'none');
   setText($('meetingBtn'), `🚨 Meeting (${mine.meetingsLeft})`);
   const powerBtn = $('powerBtn');
-  if (mine.power === 'Speed' || mine.power === 'Invisible') {
+  if (mine.hiddenIn) setDisp(powerBtn, 'none');
+  else if (mine.power === 'Speed' || mine.power === 'Invisible') {
     setDisp(powerBtn, ''); setText(powerBtn, `⚡ Use ${mine.power}`);
   } else if (mine.power) {
     setDisp(powerBtn, ''); setText(powerBtn, `🛡️ ${mine.power} ready`);
   } else if (mine.speedIn > 0) { setDisp(powerBtn, ''); setText(powerBtn, `💨 Speed ${Math.ceil(mine.speedIn / 1000)}s`); }
   else if (mine.invisibleIn > 0) { setDisp(powerBtn, ''); setText(powerBtn, `👻 Invisible ${Math.ceil(mine.invisibleIn / 1000)}s`); }
   else setDisp(powerBtn, 'none');
+}
+function nearestHideSpot() {
+  if (!state) return null;
+  return geo(state.settings.planet, me.floor).hideSpots
+    .find(s => Math.hypot(s.x - me.x, s.y - me.y) <= S.HIDE_RANGE) || null;
 }
 function nearestStation() {
   if (!state) return null;
@@ -353,6 +374,7 @@ function renderResults() {
 $('revealBtn').onclick = () => { snd.reveal(); send({ t: 'reveal' }); };
 $('powerBtn').onclick = () => { snd.power(); send({ t: 'power' }); };
 $('meetingBtn').onclick = () => send({ t: 'meeting' });
+$('hideBtn').onclick = () => send({ t: 'hide' });
 $('missionBtn').onclick = () => {
   const st = nearestStation();
   if (st) send({ t: 'missionStart', station: st.id });
@@ -401,7 +423,10 @@ $('leaveBtn').onclick = () => {
 };
 
 // ------------------------------------------------------------------ input
-window.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; });
+window.addEventListener('keydown', e => {
+  keys[e.key.toLowerCase()] = true;
+  if ((e.key === 'e' || e.key === 'E') && state && state.phase === 'playing') send({ t: 'hide' });
+});
 window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
 
 const joy = $('joy'), knob = $('joyKnob');
@@ -459,7 +484,7 @@ function loop(t) {
   const dt = Math.min(0.05, (t - lastFrame) / 1000); lastFrame = t; frameDt = dt;
   if (!state || state.phase === 'lobby') return;
   const mine = myPlayer();
-  if (state.phase === 'playing' && mine && mine.alive && !missionOverlayEl.classList.contains('on')) {
+  if (state.phase === 'playing' && mine && mine.alive && !mine.hiddenIn && !missionOverlayEl.classList.contains('on')) {
     let vx = joyVec.x, vy = joyVec.y;
     if (keys['a'] || keys['arrowleft']) vx -= 1;
     if (keys['d'] || keys['arrowright']) vx += 1;
@@ -1369,6 +1394,72 @@ function fogSprite() {
   return (_fogSprite = c);
 }
 
+
+// Wardrobe / locker / pod hiding spots, bot-version style: chunky body,
+// two doors with handles + vents, planet icon on top, soft shadow.
+// `mine` = I am hiding in this one (door ajar, eyes peeking).
+function drawWardrobe(x, y, zoom, planetKey, planet, near, mine, t) {
+  const w = 66 * zoom, h = 96 * zoom;
+  const body = planetKey === 'zorvia' ? '#7dd3fc' : planetKey === 'lunaris' ? '#475569' : '#7e22ce';
+  const dark = planetKey === 'zorvia' ? '#0369a1' : planetKey === 'lunaris' ? '#1e293b' : '#4a044e';
+  const trim = planet.trim || '#fff';
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(x, y + h * 0.52, w * 0.58, 9 * zoom, 0, 0, Math.PI * 2); ctx.fill();
+  if (near || mine) { // inviting glow when in Hide range
+    const a = 0.22 + 0.14 * Math.sin(t * 4);
+    ctx.fillStyle = `rgba(251,191,36,${a})`;
+    ctx.beginPath(); ctx.ellipse(x, y + h * 0.5, w * 0.85, 16 * zoom, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  // body with arched top
+  ctx.beginPath();
+  ctx.moveTo(x - w / 2, y + h / 2);
+  ctx.lineTo(x - w / 2, y - h / 2 + 16 * zoom);
+  ctx.quadraticCurveTo(x - w / 2, y - h / 2, x, y - h / 2);
+  ctx.quadraticCurveTo(x + w / 2, y - h / 2, x + w / 2, y - h / 2 + 16 * zoom);
+  ctx.lineTo(x + w / 2, y + h / 2);
+  ctx.closePath();
+  ctx.fillStyle = body; ctx.fill();
+  ctx.lineWidth = Math.max(2.5, 4.5 * zoom); ctx.strokeStyle = dark; ctx.stroke();
+  // side shading
+  ctx.save(); ctx.clip();
+  ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(x + w * 0.18, y - h / 2, w * 0.32, h);
+  ctx.fillStyle = 'rgba(255,255,255,0.28)'; ctx.fillRect(x - w / 2, y - h / 2, w * 0.16, h);
+  ctx.restore();
+  // two doors (ajar gap when I'm inside)
+  const gap = mine ? 7 * zoom : 1.6 * zoom;
+  ctx.fillStyle = mine ? '#0b1020' : 'rgba(0,0,0,0.14)';
+  ctx.fillRect(x - gap / 2, y - h / 2 + 12 * zoom, gap, h - 16 * zoom);
+  ctx.strokeStyle = dark; ctx.lineWidth = Math.max(1.6, 2.6 * zoom);
+  ctx.strokeRect(x - w / 2 + 6 * zoom, y - h / 2 + 12 * zoom, w / 2 - 8 * zoom, h - 18 * zoom);
+  ctx.strokeRect(x + 2 * zoom, y - h / 2 + 12 * zoom, w / 2 - 8 * zoom, h - 18 * zoom);
+  // vents
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = Math.max(1.2, 2 * zoom); ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) {
+    const vy = y - h / 2 + (22 + i * 8) * zoom;
+    ctx.beginPath(); ctx.moveTo(x - w / 2 + 13 * zoom, vy); ctx.lineTo(x - 9 * zoom, vy); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + 9 * zoom, vy); ctx.lineTo(x + w / 2 - 13 * zoom, vy); ctx.stroke();
+  }
+  // handles
+  ctx.fillStyle = '#fbbf24'; ctx.strokeStyle = dark; ctx.lineWidth = Math.max(1.2, 1.8 * zoom);
+  for (const hx of [x - 8 * zoom, x + 8 * zoom]) {
+    ctx.beginPath(); ctx.arc(hx, y + 4 * zoom, 4.2 * zoom, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  // planet icon + feet
+  ctx.font = `${19 * zoom}px system-ui`; ctx.textAlign = 'center';
+  ctx.fillText(planet.icon, x, y - h / 2 + 4 * zoom);
+  ctx.fillStyle = dark;
+  ctx.fillRect(x - w / 2 + 5 * zoom, y + h / 2 - 2 * zoom, 11 * zoom, 6 * zoom);
+  ctx.fillRect(x + w / 2 - 16 * zoom, y + h / 2 - 2 * zoom, 11 * zoom, 6 * zoom);
+  if (mine) { // eyes peeking through the gap
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(x - 3.4 * zoom, y - 8 * zoom, 3.4 * zoom, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x + 3.4 * zoom, y - 8 * zoom, 3.4 * zoom, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#111827';
+    ctx.beginPath(); ctx.arc(x - 3.4 * zoom, y - 8 * zoom, 1.7 * zoom, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x + 3.4 * zoom, y - 8 * zoom, 1.7 * zoom, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
 const _sortedBuf = [];
 function draw() {
   const W = appEl.clientWidth, H = appEl.clientHeight;
@@ -1384,8 +1475,11 @@ function draw() {
   const planetKey = state.settings.planet;
   const planet = S.PLANETS[planetKey];
   ctx.fillStyle = planet.bg; ctx.fillRect(0, 0, W, H);
-  // Close camera like the Muse version (unchanged framing).
-  const viewH = clamp(H * 0.9, 300, 520);
+  // Bot-version framing: close camera. Phones always show 270 world
+  // units of height (part of one room/hall, not the whole hall) whatever
+  // the stage height, so framing is identical on every phone;
+  // tablet/desktop capped at 460 so they sit a bit closer than before too.
+  const viewH = H <= 500 ? 270 : clamp(H * 0.75, 340, 460);
   const zoom = H / viewH;
   if (camPos.x === null || camPos.floor !== me.floor || Math.hypot(me.x - camPos.x, me.y - camPos.y) > 320) {
     camPos.x = me.x; camPos.y = me.y; camPos.floor = me.floor;
@@ -1472,14 +1566,35 @@ function draw() {
     }
   }
 
+  // ---- hiding spots (wardrobes/lockers/pods)
+  const myHiddenIn = (myPlayer() || {}).hiddenIn || null;
+  for (const spot of geo(planetKey, me.floor).hideSpots) {
+    if (!onScreen(spot.x, spot.y, 110)) continue;
+    const near = Math.hypot(spot.x - me.x, spot.y - me.y) <= S.HIDE_RANGE;
+    drawWardrobe(X(spot.x), Y(spot.y) - 14 * zoom, zoom, planetKey, planet, near, myHiddenIn === spot.id, pulseT);
+    if (near && !myHiddenIn) {
+      ctx.font = `800 ${clamp(14 * zoom, 11, 16)}px system-ui`; ctx.textAlign = 'center';
+      const label = '🚪 ' + spot.label;
+      const tw = ctx.measureText(label).width + 18;
+      ctx.fillStyle = 'rgba(2,6,23,0.78)';
+      ctx.beginPath(); ctx.roundRect(X(spot.x) - tw / 2, Y(spot.y) - 86 * zoom, tw, 24, 999); ctx.fill();
+      ctx.fillStyle = '#fde68a'; ctx.fillText(label, X(spot.x), Y(spot.y) - 86 * zoom + 17);
+    }
+  }
+
   // ---- players (server already fog-filters visibility)
-  const charScale = clamp(H / 560, 0.55, 1.05); // alien ~94*scale px ≈ 1/6 of screen height
+  // Character tied to camera zoom (fixed world size): on phone zoom=1.33
+  // -> scale 0.84, body (head-to-feet ~77 units) ≈ 65px ≈ 18% of the
+  // 360px stage height, matching the bot version. Tablet/desktop zoom
+  // is lower relative to H, so the alien stays proportionally smaller.
+  const charScale = clamp(zoom * 0.63, 0.55, 1.15);
   const sorted = _sortedBuf; sorted.length = 0;
   for (const p of state.players) if (p.visible && !p.left && p.floor === me.floor) sorted.push(p);
   sorted.sort((a, b) => (a.y || 0) - (b.y || 0));
   const nowMs = performance.now();
   for (const p of sorted) {
     const isMe = p.id === myId;
+    if (isMe && myHiddenIn) continue;
     let px = isMe ? me.x : p.x, py = isMe ? me.y : p.y;
     if (px === undefined) continue;
     if (!isMe) {
@@ -1558,7 +1673,24 @@ function draw() {
   // ---- fog of war: pre-rendered elliptical vignette sprite, map reaches
   // every edge (no dark bars), corners stay dark. Players are already
   // server-filtered by VISION_R, so this is purely visual.
-  ctx.drawImage(fogSprite(), -W * 0.14, -H * 0.14, W * 1.28, H * 1.28);
+  // Slightly larger than before so the closer zoom keeps the bot
+  // version's lit area; corners still fall to near-black.
+  ctx.drawImage(fogSprite(), -W * 0.18, -H * 0.18, W * 1.36, H * 1.36);
+  // ---- peephole view while hiding: dark inside, slats, nearby passers visible
+  if (myHiddenIn) {
+    ctx.beginPath();
+    ctx.rect(0, 0, W, H);
+    ctx.ellipse(W / 2, H / 2, W * 0.34, H * 0.36, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(2,6,23,0.90)';
+    ctx.fill('evenodd');
+    ctx.strokeStyle = 'rgba(251,191,36,0.5)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.ellipse(W / 2, H / 2, W * 0.34, H * 0.36, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(2,6,23,0.55)';
+    for (let i = -2; i <= 2; i++) ctx.fillRect(W / 2 - W * 0.34, H / 2 + i * H * 0.15 - 3, W * 0.68, 6);
+    ctx.font = `800 ${clamp(H * 0.045, 14, 20)}px system-ui`; ctx.textAlign = 'center';
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText('🚪 Hiding… tap Come out to leave', W / 2, H * 0.09);
+  }
 }
 
 const mmEl = $('minimap'), mmCtx = mmEl.getContext('2d');
@@ -1634,6 +1766,13 @@ function drawMinimapStatic(g, planetKey, floor) {
   for (const sp of geo(planetKey, floor).clues) {
     g.fillStyle = '#f59e0b';
     g.beginPath(); g.arc(c + sp.x * scale, c + sp.y * scale, 3.6, 0, Math.PI * 2); g.fill();
+  }
+  // hiding spots as little brown wardrobes (hidden PLAYERS never show here)
+  for (const hs of geo(planetKey, floor).hideSpots) {
+    g.fillStyle = '#b45309';
+    g.fillRect(c + hs.x * scale - 4, c + hs.y * scale - 5, 8, 10);
+    g.strokeStyle = '#fde68a'; g.lineWidth = 1.2;
+    g.strokeRect(c + hs.x * scale - 4, c + hs.y * scale - 5, 8, 10);
   }
   if (floor === S.MEETING_BUTTON.floor) {
     g.fillStyle = '#e0263c';
