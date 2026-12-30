@@ -8,14 +8,20 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // clipped the rotated stage; visualViewport gives the real visible size.
 function fitStage() {
   const vv = window.visualViewport;
-  const w = Math.round(vv ? vv.width : window.innerWidth);
-  const h = Math.round(vv ? vv.height : window.innerHeight);
-  document.documentElement.style.setProperty('--vw', w + 'px');
-  document.documentElement.style.setProperty('--vh', h + 'px');
+  // Exact (unrounded) visible size + offset so the stage fills the visible
+  // viewport edge-to-edge with no dark bars, even as browser chrome shows/hides.
+  const w = vv ? vv.width : window.innerWidth;
+  const h = vv ? vv.height : window.innerHeight;
+  const st = document.documentElement.style;
+  st.setProperty('--vw', w + 'px');
+  st.setProperty('--vh', h + 'px');
+  st.setProperty('--vvx', (vv ? vv.offsetLeft : 0) + 'px');
+  st.setProperty('--vvy', (vv ? vv.offsetTop : 0) + 'px');
 }
 fitStage();
 window.addEventListener('resize', fitStage);
 window.addEventListener('orientationchange', () => setTimeout(fitStage, 60));
+document.addEventListener('fullscreenchange', () => { setTimeout(fitStage, 60); updateFsLabels(); });
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', fitStage);
   window.visualViewport.addEventListener('scroll', fitStage);
@@ -74,7 +80,14 @@ function reconnect() {
 
 function show(id) {
   document.querySelectorAll('.screen').forEach(el => el.classList.toggle('on', el.id === id));
+  // Home/lobby: normal portrait (keyboard matches). Gameplay only: landscape-rotated.
+  document.body.classList.toggle('in-game', id === 'gameScreen');
+  if (id !== 'gameScreen' && document.activeElement && document.activeElement.tagName === 'INPUT') document.activeElement.blur();
 }
+// Keep the focused name/code field visible above the portrait keyboard.
+document.querySelectorAll('#nameInput, #codeInput').forEach(el => {
+  el.addEventListener('focus', () => setTimeout(() => el.scrollIntoView({ block: 'center', behavior: 'smooth' }), 350));
+});
 function banner(text, ms = 4200) {
   const b = $('banner'); b.textContent = text; b.style.display = 'block';
   clearTimeout(b._t); b._t = setTimeout(() => b.style.display = 'none', ms);
@@ -179,6 +192,8 @@ if (urlCode) $('codeInput').value = urlCode.toUpperCase();
 const savedGame = JSON.parse(localStorage.getItem('ayh') || 'null');
 if (savedGame) { $('rejoinBtn').style.display = ''; $('nameInput').value = savedGame.name || ''; }
 $('rejoinBtn').onclick = reconnect;
+$('nameInput').addEventListener('keydown', e => { if (e.key === 'Enter') ($('codeInput').value.trim() ? $('joinBtn') : $('createBtn')).click(); });
+$('codeInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('joinBtn').click(); });
 
 // ------------------------------------------------------------------ render switch
 function render() {
@@ -306,6 +321,30 @@ $('cluesBtn').onclick = () => {
 };
 $('cluesCloseBtn').onclick = () => $('cluesOverlay').classList.remove('on');
 $('menuBtn').onclick = () => $('menuOverlay').classList.add('on');
+// Fullscreen ONLY on explicit button tap (never auto, no orientation lock —
+// that blanked her webview before). Graceful fallback if unsupported/blocked.
+function updateFsLabels() {
+  const label = document.fullscreenElement ? '⛶ Exit fullscreen' : '⛶ Fullscreen';
+  const b1 = $('fsBtn'), b2 = $('fsBtn2');
+  if (b1) b1.textContent = label;
+  if (b2) b2.textContent = label;
+}
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+    const el = document.documentElement;
+    if (!el.requestFullscreen) throw new Error('unsupported');
+    try { await el.requestFullscreen({ navigationUI: 'hide' }); }
+    catch (e) { await el.requestFullscreen(); }
+  } catch (e) {
+    const msg = 'Fullscreen is not available in this browser — the game still fills the screen.';
+    $('homeErr').textContent = msg; toast(msg);
+  }
+  updateFsLabels(); setTimeout(fitStage, 80);
+}
+$('fsBtn').onclick = toggleFullscreen;
+$('fsBtn2').onclick = toggleFullscreen;
+updateFsLabels();
 $('resumeBtn').onclick = () => $('menuOverlay').classList.remove('on');
 $('soundBtn').onclick = () => {
   muted = !muted;
@@ -328,7 +367,7 @@ function joyMove(e) {
   let dx = e.clientX - (r.left + r.width / 2);
   let dy = e.clientY - (r.top + r.height / 2);
   if (portrait) { const t = dx; dx = dy; dy = -t; } // app is CSS-rotated 90°
-  const len = Math.hypot(dx, dy), max = 44;
+  const len = Math.hypot(dx, dy), max = Math.max(38, r.width / 2 - 8);
   if (len > max) { dx = dx / len * max; dy = dy / len * max; }
   knob.style.transform = `translate(${dx}px, ${dy}px)`;
   joyVec = { x: dx / max, y: dy / max };
@@ -469,9 +508,11 @@ function draw() {
   const planetKey = state.settings.planet;
   const planet = S.PLANETS[planetKey];
   ctx.fillStyle = planet.bg; ctx.fillRect(0, 0, W, H);
-  // Balanced camera: ~620 world units of height on desktop and phone alike —
-  // roughly one room + corridor + part of the hall.
-  const zoom = clamp(H / 620, 0.58, 1.5);
+  // Close camera like the Muse version: on a phone ~325 world units of height
+  // visible (~half the old visible width — part of one room, not the whole
+  // hall); desktop a bit wider. Character ~1/6 of screen height (below).
+  const viewH = clamp(H * 0.9, 300, 520);
+  const zoom = H / viewH;
   const camX = W / 2 - me.x * zoom, camY = H / 2 - me.y * zoom;
   const X = (wx) => camX + wx * zoom, Y = (wy) => camY + wy * zoom;
   const onScreen = (wx, wy, m) => { const sx = X(wx), sy = Y(wy); return sx > -m && sx < W + m && sy > -m && sy < H + m; };
@@ -717,7 +758,7 @@ function draw() {
   }
 
   // ---- players (server already fog-filters visibility)
-  const charScale = zoom * 0.85; // cute aliens, ~13% of screen height
+  const charScale = clamp(H / 560, 0.55, 1.05); // alien ~94*scale px ≈ 1/6 of screen height
   const sorted = [...state.players].sort((a, b) => (a.y || 0) - (b.y || 0));
   for (const p of sorted) {
     if (!p.visible || p.left || p.floor !== me.floor) continue;
@@ -735,13 +776,20 @@ function draw() {
     }
   }
 
-  // ---- fog of war, sized to the screen
-  const fogR = Math.min(S.VISION_R * zoom, H * 0.74);
-  const grad = ctx.createRadialGradient(W / 2, H / 2, fogR * 0.58, W / 2, H / 2, fogR);
+  // ---- fog of war: elliptical, matched to screen aspect so the map reaches
+  // every edge (no dark bars) while corners stay dark. Players are already
+  // server-filtered by VISION_R, so this is purely the visual vignette.
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  ctx.scale(W / H, 1);
+  const fogR = H * 0.64;
+  const grad = ctx.createRadialGradient(0, 0, fogR * 0.55, 0, 0, fogR);
   grad.addColorStop(0, 'rgba(2,6,23,0)');
-  grad.addColorStop(0.8, 'rgba(2,6,23,0.55)');
-  grad.addColorStop(1, 'rgba(2,6,23,0.97)');
-  ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+  grad.addColorStop(0.78, 'rgba(2,6,23,0.5)');
+  grad.addColorStop(1, 'rgba(2,6,23,0.96)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(-H / 2, -H / 2, H, H);
+  ctx.restore();
 }
 
 function drawMinimap() {

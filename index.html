@@ -2,22 +2,27 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Are You a Human?</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
   :root { --vw: 100vw; --vh: 100vh; --vw: 100dvw; --vh: 100dvh; }
   html, body { width: var(--vw); height: var(--vh); overflow: hidden; background: #070b1e; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #fff; }
   body { position: fixed; inset: 0; }
-  /* Landscape immediately on portrait phones: rotate the whole app, no prompt, no fullscreen.
-     Stage is centred then rotated, with width/height swapped, so it exactly fills the
-     visible viewport (JS sets --vw/--vh from visualViewport, dodging browser-chrome vh bugs). */
-  #app { position: fixed; top: 0; left: 0; width: var(--vw); height: var(--vh); }
+  /* Home/lobby stay in normal portrait so the on-screen keyboard matches the UI.
+     Only actual gameplay rotates to landscape on portrait phones (she holds the
+     phone sideways, like the Muse version; no prompt, never auto-fullscreen or
+     orientation lock): stage centred then rotated, width/height swapped, exactly
+     filling the visible viewport (JS sets --vw/--vh/--vvx/--vvy from
+     visualViewport). Fullscreen only via the explicit ⛶ button tap. */
+  #app { position: fixed; top: var(--vvy, 0px); left: var(--vvx, 0px); width: var(--vw); height: var(--vh); }
+  /* Gameplay on a portrait-held phone: rotated landscape stage whose bounding
+     box exactly fills the visible viewport edge-to-edge (no dark bars). */
   @media (orientation: portrait) {
-    #app {
+    body.in-game #app {
       width: var(--vh); height: var(--vw);
-      left: calc((var(--vw) - var(--vh)) / 2);
-      top: calc((var(--vh) - var(--vw)) / 2);
+      left: calc(var(--vvx, 0px) + (var(--vw) - var(--vh)) / 2);
+      top: calc(var(--vvy, 0px) + (var(--vh) - var(--vw)) / 2);
       transform: rotate(90deg); transform-origin: center center;
     }
   }
@@ -27,8 +32,8 @@
   .screen > :last-child { margin-bottom: auto; }
   .screen.on { display: flex; }
   h1 { font-size: clamp(28px, 7vmin, 52px); text-align: center; }
-  .sub { opacity: .85; text-align: center; margin: 8px 0 18px; max-width: min(560px, 94vmax); }
-  input[type=text] { font-size: 18px; padding: 12px 14px; border-radius: 12px; border: 2px solid #475569; background: #0f172a; color: #fff; width: min(320px, 72vmax); text-align: center; text-transform: none; }
+  .sub { opacity: .85; text-align: center; margin: 8px 0 18px; max-width: min(560px, 94%); }
+  input[type=text] { font-size: 18px; padding: 12px 14px; border-radius: 12px; border: 2px solid #475569; background: #0f172a; color: #fff; width: min(360px, 100%); text-align: center; text-transform: none; }
   input.code { text-transform: uppercase; letter-spacing: 4px; font-weight: 700; }
   button { font-size: 17px; font-weight: 700; padding: 13px 26px; border: none; border-radius: 999px; cursor: pointer; background: #7c3aed; color: #fff; }
   button:active { transform: scale(.97); }
@@ -56,14 +61,14 @@
   #timerPill { font-size: 19px; }
   #banner { top: 54px; left: 50%; transform: translateX(-50%); background: #f59e0b; color: #111; font-weight: 800; padding: 10px 20px; border-radius: 999px; display: none; max-width: 90%; text-align: center; z-index: 9; }
   #clueToast { top: 102px; left: 50%; transform: translateX(-50%); background: #0ea5e9; color: #fff; font-weight: 700; padding: 9px 18px; border-radius: 999px; display: none; max-width: 90%; text-align: center; z-index: 9; }
-  #minimap { top: 52px; right: 8px; width: 92px; height: 92px; border-radius: 50%; background: #0008; border: 2px solid #ffffff55; box-shadow: 0 2px 10px #0008; }
-  #joy { left: 18px; bottom: 18px; width: 106px; height: 106px; border-radius: 50%; background: #ffffff22; border: 2px solid #ffffff44; touch-action: none; }
-  #joyKnob { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px; border-radius: 50%; background: #ffffffcc; display: grid; place-items: center; font-size: 22px; }
-  #actions { right: 14px; bottom: 14px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
-  #revealBtn { width: 86px; height: 86px; border-radius: 50%; background: #be123c; font-size: 17px; box-shadow: 0 4px 14px #0009; }
+  #minimap { top: 54px; right: 10px; width: 104px; height: 104px; border-radius: 50%; background: #0008; border: 2px solid #ffffff55; box-shadow: 0 2px 10px #0008; }
+  #joy { left: 14px; bottom: 14px; width: 124px; height: 124px; border-radius: 50%; background: #ffffff22; border: 2px solid #ffffff44; touch-action: none; }
+  #joyKnob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px; border-radius: 50%; background: #ffffffcc; display: grid; place-items: center; font-size: 22px; }
+  #actions { right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+  #revealBtn { width: 98px; height: 98px; border-radius: 50%; background: #be123c; font-size: 19px; box-shadow: 0 4px 14px #0009; }
   #revealBtn:disabled { background: #475569; }
-  .smallbtn { padding: 8px 15px; font-size: 13px; }
-  #menuBtn { top: 8px; right: 8px; width: 40px; height: 40px; border-radius: 50%; padding: 0; background: #000a; font-size: 20px; z-index: 8; }
+  .smallbtn { padding: 10px 18px; font-size: 15px; }
+  #menuBtn { top: 8px; right: 10px; width: 46px; height: 46px; border-radius: 50%; padding: 0; background: #000a; font-size: 20px; z-index: 8; }
   .overlay { position: absolute; inset: 0; z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: flex-start; background: #070b1ee8; padding: 18px; text-align: center; overflow-y: auto; }
   .overlay.on { display: flex; }
   .overlay > * { flex: none; }
@@ -84,7 +89,36 @@
   .clueList { text-align: left; max-width: 520px; width: 94%; }
   .clueList li { margin: 6px 0 6px 20px; }
   /* Short stage (rotated portrait phone / landscape phone): compact so everything fits */
-  @media (orientation: portrait), (max-height: 500px) {
+  /* Portrait home/lobby: stacked, full-width, keyboard-friendly */
+  @media (orientation: portrait) {
+    #homeScreen, #lobbyScreen { padding: 20px 18px; }
+    #homeScreen .row, #lobbyScreen .row { width: min(440px, 100%); flex-wrap: nowrap; }
+    #homeScreen input[type=text] { flex: 1; min-width: 0; width: 100%; }
+    #createBtn, #rejoinBtn { width: 100%; }
+    #joinBtn { flex: none; }
+    #lobbyScreen .plist, #lobbyScreen .colors { max-width: min(440px, 100%); }
+    #hostSettings { width: min(440px, 100%); }
+    #hostSettings .row { flex-wrap: wrap; }
+    #hostSettings select { flex: 1 1 120px; min-width: 0; }
+    #startBtn, #leaveLobbyBtn { flex: 1; }
+    /* rotated gameplay on a portrait phone has a short stage: compact HUD/overlays */
+    #minimap { width: 88px; height: 88px; top: 52px; right: 10px; }
+    #joy { width: 112px; height: 112px; left: 12px; bottom: 12px; }
+    #revealBtn { width: 92px; height: 92px; font-size: 18px; }
+    #actions { right: 10px; bottom: 10px; gap: 7px; }
+    .smallbtn { padding: 9px 16px; font-size: 14px; }
+    .pill { font-size: 13px; padding: 5px 11px; }
+    #timerPill { font-size: 18px; }
+    #banner { top: 46px; padding: 7px 16px; max-width: 94%; }
+    #clueToast { top: 88px; padding: 7px 14px; max-width: 94%; }
+    .overlay { padding: 10px 14px; }
+    #roleOverlay > div:first-child, #resultOverlay > div:first-child { font-size: 34px !important; line-height: 1.1; }
+    .overlay h1 { font-size: clamp(24px, 8vmin, 36px); }
+    .voteCard { padding: 10px 14px; min-width: 104px; }
+    #starsArea { height: 170px; }
+    .mtile { width: 54px; height: 54px; font-size: 25px; }
+  }
+  @media (max-height: 500px) {
     .screen { padding: 10px 14px; }
     #homeScreen > div:first-child, #roleOverlay > div:first-child, #resultOverlay > div:first-child { font-size: 34px !important; line-height: 1.1; }
     h1 { font-size: clamp(24px, 8vmin, 36px); }
@@ -99,12 +133,13 @@
     .pchip { padding: 4px 11px 4px 6px; font-size: 14px; }
     select { font-size: 14px; padding: 7px; }
     #lobbyScreen .sub { margin: 4px 0 6px; }
-    #minimap { width: 72px; height: 72px; top: 48px; }
-    #joy { width: 92px; height: 92px; left: 12px; bottom: 12px; }
-    #revealBtn { width: 76px; height: 76px; font-size: 15px; }
-    #actions { right: 10px; bottom: 10px; gap: 6px; }
-    .pill { font-size: 12px; padding: 4px 10px; }
-    #timerPill { font-size: 16px; }
+    #minimap { width: 88px; height: 88px; top: 52px; right: 10px; }
+    #joy { width: 112px; height: 112px; left: 12px; bottom: 12px; }
+    #revealBtn { width: 92px; height: 92px; font-size: 18px; }
+    #actions { right: 10px; bottom: 10px; gap: 7px; }
+    .smallbtn { padding: 9px 16px; font-size: 14px; }
+    .pill { font-size: 13px; padding: 5px 11px; }
+    #timerPill { font-size: 18px; }
     #banner { top: 46px; padding: 7px 16px; }
     #clueToast { top: 88px; padding: 7px 14px; }
     .voteCard { padding: 10px 14px; min-width: 104px; }
@@ -121,13 +156,14 @@
     <div style="font-size:64px">👽</div>
     <h1>Are You a Human?</h1>
     <p class="sub">Humans are disguised as aliens! Find clues, do missions, and <b>Reveal</b> the humans before time runs out.</p>
-    <div class="row"><input type="text" id="nameInput" placeholder="Your name" maxlength="16"></div>
+    <div class="row"><input type="text" id="nameInput" placeholder="Your name" maxlength="16" autocomplete="name" autocapitalize="words" enterkeyhint="done"></div>
     <div class="row"><button id="createBtn">Create lobby</button></div>
     <div class="row">
-      <input type="text" id="codeInput" class="code" placeholder="CODE" maxlength="6">
+      <input type="text" id="codeInput" class="code" placeholder="CODE" maxlength="6" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go">
       <button id="joinBtn" class="secondary">Join</button>
     </div>
     <div class="row"><button id="rejoinBtn" class="secondary" style="display:none">Rejoin last game</button></div>
+    <div class="row"><button id="fsBtn" class="secondary smallbtn">⛶ Fullscreen</button></div>
     <div class="err" id="homeErr"></div>
   </div>
 
@@ -229,6 +265,7 @@
     <div class="row" style="flex-direction:column">
       <button id="resumeBtn">▶ Resume</button>
       <button id="soundBtn" class="secondary">🔊 Sound on</button>
+      <button id="fsBtn2" class="secondary">⛶ Fullscreen</button>
       <button id="leaveBtn" style="background:#be123c">Leave game</button>
     </div>
   </div>
