@@ -29,19 +29,19 @@
       name: 'Planet Zorvia', theme: 'Crystal / Ice', shape: 'wedge',
       bg: '#081a2e', floor: '#a8d4ef', floorAlt: '#8fc3e8', corridor: '#6fb3dd',
       hub: '#e6f5fe', room: '#f2fbff', wall: '#1d6fd1', accent: '#0ea5e9', text: '#0c4a6e', decor: '#ffffff', decor2: '#38bdf8', icon: '❄️',
-      rooms: ['Crystal Garden','Ice Observatory','Frost Library','Glacier Gym','Snow Nursery','Prism Market','Aurora Tower','Frozen UFO Bay']
+      roomsByFloor: [['Crystal Garden', 'Ice Observatory', 'Frost Library', 'Glacier Gym', 'Snow Nursery', 'Prism Market', 'Aurora Tower', 'Frozen UFO Bay'], ['Icicle Arcade', 'Blizzard Kitchen', 'Crystal Chapel', 'Frozen Engine Room', 'Aurora Balcony', 'Diamond Vault'], ['Glacier Lab', 'Snowflake Studio', 'Ice Cave', 'Prism Observatory', 'Frost Greenhouse', 'Aurora Lounge', 'Crystal Dock']]
     },
     lunaris: {
       name: 'Planet Lunaris', theme: 'Moon / Night', shape: 'bubble',
       bg: '#04060f', floor: '#182740', floorAlt: '#22365a', corridor: '#3d5a85',
       hub: '#5b7bab', room: '#31496e', wall: '#e2e8f0', accent: '#fde68a', text: '#f1f5f9', decor: '#0b1526', decor2: '#fde68a', icon: '🌙',
-      rooms: ['Moon Market','Crater Café','Lunar Library','Gravity Gym','Star Nursery','Meteor Lab','Eclipse Hall','Moon UFO Bay']
+      roomsByFloor: [['Moon Market', 'Crater Café', 'Lunar Library', 'Gravity Gym', 'Star Nursery', 'Meteor Lab', 'Eclipse Hall', 'Moon UFO Bay'], ['Tide Arcade', 'Moonlight Kitchen', 'Eclipse Chapel', 'Lunar Engine Room', 'Star Balcony', 'Moonstone Vault'], ['Crater Lab', 'Moonbeam Studio', 'Dark Side Cave', 'Eclipse Observatory', 'Lunar Greenhouse', 'Starlight Lounge', 'Moon Dock']]
     },
     nebulon: {
       name: 'Planet Nebulon', theme: 'Nebula / Space', shape: 'oval',
       bg: '#12022b', floor: '#2c0a57', floorAlt: '#3d1280', corridor: '#6d28b8',
       hub: '#8b46e8', room: '#571f9e', wall: '#f5b8ff', accent: '#f472b6', text: '#fdf4ff', decor: '#ffffff', decor2: '#f472b6', icon: '✨',
-      rooms: ['Nebula Library','Meteor Café','Star Observatory','Gravity Gym','Alien Nursery','Signal Tower','Crystal Ring','UFO Bay']
+      roomsByFloor: [['Nebula Library', 'Meteor Café', 'Star Observatory', 'Gravity Gym', 'Alien Nursery', 'Signal Tower', 'Crystal Ring', 'UFO Bay'], ['Comet Arcade', 'Nebula Kitchen', 'Star Chapel', 'Warp Engine Room', 'Galaxy Balcony', 'Stardust Vault'], ['Nebula Lab', 'Supernova Studio', 'Void Cave', 'Galaxy Observatory', 'Alien Greenhouse', 'Starlight Lounge', 'Nebula Dock']]
     }
   };
 
@@ -63,29 +63,84 @@
     return d;
   }
 
-  // Deterministic room layout for a planet + floor (0,1,2).
+  // ---- Per-floor layouts: each floor has its OWN structure + design ----
+  // Floor 1: ring corridor, 8 outer rooms around one central hall.
+  // Floor 2: cross/plus corridors, 6 larger rooms, meeting button at centre.
+  // Floor 3: twin halls + spiral corridor, 7 varied rooms at uneven spots.
+  // Stair pads come in matching-coordinate pairs (teleport keeps x,y), so a
+  // pad's coordinates are walkable on BOTH floors it connects.
+  var STAIR_A = { x: 140, y: -140 };   // Floor 1 <-> Floor 2
+  var STAIR_B = { x: -300, y: -80 };   // Floor 2 <-> Floor 3
+
+  function floorLayout(planetKey, floor) {
+    var planet = PLANETS[planetKey] || PLANETS.zorvia;
+    var accents = [planet.accent, planet.decor2, planet.accent];
+    if (floor === 1) return {
+      kind: 'cross', name: 'Cross Hall', corridorName: 'Cross Corridor', pattern: 'grid',
+      accent: accents[1],
+      hubs: [{ x: 0, y: 0, r: 210, name: 'Cross Hall' }]
+    };
+    if (floor === 2) return {
+      kind: 'twin', name: 'Twin Halls', corridorName: 'Spiral Corridor', pattern: 'spiral',
+      accent: accents[2],
+      hubs: [{ x: -260, y: 0, r: 190, name: 'West Hall' }, { x: 300, y: 80, r: 175, name: 'East Hall' }]
+    };
+    return {
+      kind: 'ring', name: 'Central Hall', corridorName: 'Ring Corridor', pattern: 'rings',
+      accent: accents[0],
+      hubs: [{ x: 0, y: 0, r: HUB_R, name: 'Central Hall' }]
+    };
+  }
+
+  function mkRoom(planet, floor, idx, cx, cy, rx, ry, angle, doorAngle, shape) {
+    return {
+      idx: idx, name: planet.roomsByFloor[floor][idx],
+      cx: cx, cy: cy, rx: rx, ry: ry, r: Math.max(rx, ry),
+      angle: angle, doorAngle: doorAngle, shape: shape || planet.shape
+    };
+  }
+
+  // Deterministic room layout for a planet + floor (0,1,2). Floors differ in
+  // room count, positions, sizes, shapes and door directions.
   function roomsFor(planetKey, floor) {
     var planet = PLANETS[planetKey] || PLANETS.zorvia;
-    var rooms = [];
-    var rot = floor * (Math.PI / 8); // each floor rotated a little
-    for (var i = 0; i < 8; i++) {
-      var a = rot + (i / 8) * Math.PI * 2;
+    var rooms = [], i, a;
+    if (floor === 1) {
+      // 6 large rooms between the arms of the cross corridor
+      var sizes = [[250, 195], [225, 215], [255, 190], [230, 210], [250, 195], [220, 220]];
+      for (i = 0; i < 6; i++) {
+        a = Math.PI / 6 + i * Math.PI / 3; // 30,90,150,... doors face centre
+        rooms.push(mkRoom(planet, 1, i, Math.cos(a) * 545, Math.sin(a) * 545,
+          sizes[i][0], sizes[i][1], a, a + Math.PI, planet.shape === 'wedge' ? 'wedge' : 'ellipse'));
+      }
+      return rooms;
+    }
+    if (floor === 2) {
+      // 7 uneven rooms around twin halls; doors face the nearer hall
+      var west = { x: -260, y: 0 }, east = { x: 300, y: 80 };
+      var defs = [
+        [-520, -370, 205, 185, west], [-110, -555, 265, 175, west],
+        [385, -460, 200, 190, east], [600, -40, 215, 200, east],
+        [445, 385, 210, 195, east], [-30, 555, 270, 175, west],
+        [-565, 295, 200, 190, west]
+      ];
+      var shapes = [planet.shape, 'ellipse', planet.shape, 'ellipse', planet.shape, 'ellipse', planet.shape];
+      for (i = 0; i < defs.length; i++) {
+        var d = defs[i], hall = d[4];
+        var door = Math.atan2(hall.y - d[1], hall.x - d[0]);
+        rooms.push(mkRoom(planet, 2, i, d[0], d[1], d[2], d[3], door + Math.PI, door, shapes[i]));
+      }
+      return rooms;
+    }
+    // Floor 1: 8 rooms on a ring (original layout)
+    for (i = 0; i < 8; i++) {
+      a = (i / 8) * Math.PI * 2;
       var r = 205;
       if (planet.shape === 'bubble') r = [225, 175, 210, 160, 230, 185, 215, 170][i];
-      if (planet.shape === 'oval') r = 200;
-      rooms.push({
-        idx: i,
-        name: planet.rooms[(i + floor * 3) % 8],
-        angle: a,
-        cx: Math.cos(a) * ROOM_DIST,
-        cy: Math.sin(a) * ROOM_DIST,
-        r: r,
-        // ellipse axes for nebulon (long axis pointing outward)
-        rx: planet.shape === 'oval' ? 240 : r,
-        ry: planet.shape === 'oval' ? 165 : r,
-        doorAngle: a + Math.PI, // door faces the hub
-        shape: planet.shape
-      });
+      var rx = planet.shape === 'oval' ? 240 : (planet.shape === 'wedge' ? 215 : r);
+      var ry = planet.shape === 'oval' ? 165 : r;
+      rooms.push(mkRoom(planet, 0, i, Math.cos(a) * ROOM_DIST, Math.sin(a) * ROOM_DIST,
+        rx, ry, a, a + Math.PI));
     }
     return rooms;
   }
@@ -93,20 +148,17 @@
   // Normalized elliptical distance of point (x,y) to a room boundary (1 = on wall).
   function roomNorm(room, x, y) {
     var dx = x - room.cx, dy = y - room.cy;
-    if (room.shape === 'oval') {
-      var c = Math.cos(-room.angle), s = Math.sin(-room.angle);
-      var lx = dx * c - dy * s, ly = dx * s + dy * c;
-      return Math.sqrt((lx * lx) / (room.rx * room.rx) + (ly * ly) / (room.ry * room.ry));
-    }
-    return Math.sqrt(dx * dx + dy * dy) / room.r;
+    var c = Math.cos(-room.angle), s = Math.sin(-room.angle);
+    var lx = dx * c - dy * s, ly = dx * s + dy * c;
+    return Math.sqrt((lx * lx) / (room.rx * room.rx) + (ly * ly) / (room.ry * room.ry));
   }
 
   function doorPoint(room) {
-    // Point on the room wall facing the hub.
-    if (room.shape === 'oval') {
-      return { x: room.cx - Math.cos(room.angle) * room.rx, y: room.cy - Math.sin(room.angle) * room.ry };
-    }
-    return { x: room.cx + Math.cos(room.doorAngle) * room.r, y: room.cy + Math.sin(room.doorAngle) * room.r };
+    // Point on the room wall in the door direction (ellipse boundary).
+    var phi = room.doorAngle - room.angle;
+    var c = Math.cos(phi), s = Math.sin(phi);
+    var t = 1 / Math.sqrt((c * c) / (room.rx * room.rx) + (s * s) / (room.ry * room.ry));
+    return { x: room.cx + Math.cos(room.doorAngle) * t, y: room.cy + Math.sin(room.doorAngle) * t };
   }
 
   var DOOR_HALF = 0.30; // half-angle of the door opening (radians, from room center)
@@ -133,7 +185,6 @@
     if (walkable(planetKey, floor, x + dx, y + dy)) return { x: x + dx, y: y + dy };
     if (walkable(planetKey, floor, x + dx, y)) return { x: x + dx, y: y };
     if (walkable(planetKey, floor, x, y + dy)) return { x: x, y: y + dy };
-    // small step search for diagonal sliding along curved walls
     for (var t = 0.75; t > 0; t -= 0.25) {
       if (walkable(planetKey, floor, x + dx * t, y + dy * t)) return { x: x + dx * t, y: y + dy * t };
     }
@@ -145,34 +196,45 @@
     for (var i = 0; i < rooms.length; i++) {
       if (roomNorm(rooms[i], x, y) < 1) return rooms[i];
     }
-    if (Math.sqrt(x * x + y * y) < HUB_R) return { name: 'Central Hall', idx: -1 };
-    return { name: 'Ring Corridor', idx: -2 };
+    var layout = floorLayout(planetKey, floor);
+    for (var j = 0; j < layout.hubs.length; j++) {
+      var h = layout.hubs[j];
+      if (Math.hypot(x - h.x, y - h.y) < h.r) return { name: h.name, idx: -1 };
+    }
+    return { name: layout.corridorName, idx: -2 };
   }
 
-  // Clue spots (6 per floor) and mission stations (3 per floor), inside rooms.
+  // Clue spots (6 per floor) and mission stations (3 per floor), inside rooms,
+  // offset sideways from the door line so they never block the doorway.
+  function insideSpot(room, side, dist) {
+    var perp = room.doorAngle + Math.PI / 2;
+    return { x: room.cx + Math.cos(perp) * dist * side, y: room.cy + Math.sin(perp) * dist * side };
+  }
   function clueSpots(planetKey, floor) {
     var rooms = roomsFor(planetKey, floor);
-    return [0, 1, 3, 4, 6, 7].map(function (ri, k) {
-      var room = rooms[ri];
-      return { id: 'c' + floor + '-' + k, floor: floor, x: room.cx + 60, y: room.cy - 50, room: room.name };
+    return [0, 1, 2, 3, 4, 5].map(function (ri, k) {
+      var room = rooms[ri % rooms.length], pos = insideSpot(room, 1, 72);
+      return { id: 'c' + floor + '-' + k, floor: floor, x: pos.x, y: pos.y, room: room.name };
     });
   }
   function missionStations(planetKey, floor) {
     var rooms = roomsFor(planetKey, floor);
-    return [1, 4, 6].map(function (ri, k) {
-      var room = rooms[ri];
-      return { id: 'm' + floor + '-' + k, floor: floor, x: room.cx - 55, y: room.cy + 55, room: room.name,
+    var idxs = floor === 0 ? [1, 4, 6] : floor === 1 ? [0, 2, 4] : [1, 3, 5];
+    return idxs.map(function (ri, k) {
+      var room = rooms[ri], pos = insideSpot(room, -1, 72);
+      return { id: 'm' + floor + '-' + k, floor: floor, x: pos.x, y: pos.y, room: room.name,
                mission: MISSIONS[(floor * 3 + k) % MISSIONS.length] };
     });
   }
   function stairs(floor) {
-    // Stair pads in the hub. Floor 0: up only. Floor 2: down only. Floor 1: both.
-    var pads = [];
-    if (floor < 2) pads.push({ dir: 1, x: 120, y: -120, label: '▲ UP' });
-    if (floor > 0) pads.push({ dir: -1, x: -120, y: 120, label: '▼ DOWN' });
-    return pads;
+    if (floor === 0) return [{ dir: 1, x: STAIR_A.x, y: STAIR_A.y, label: '▲ UP' }];
+    if (floor === 2) return [{ dir: -1, x: STAIR_B.x, y: STAIR_B.y, label: '▼ DOWN' }];
+    return [
+      { dir: -1, x: STAIR_A.x, y: STAIR_A.y, label: '▼ DOWN' },
+      { dir: 1, x: STAIR_B.x, y: STAIR_B.y, label: '▲ UP' }
+    ];
   }
-  var MEETING_BUTTON = { floor: 1, x: 0, y: 0 }; // emergency button, Floor 2 hub
+  var MEETING_BUTTON = { floor: 1, x: 0, y: 0 }; // emergency button, Floor 2 cross centre
 
   return {
     WORLD_R: WORLD_R, HUB_R: HUB_R, ROOM_DIST: ROOM_DIST, PLAYER_R: PLAYER_R,
@@ -181,6 +243,7 @@
     roomsFor: roomsFor, roomNorm: roomNorm, doorPoint: doorPoint, walkable: walkable,
     slideMove: slideMove, roomAt: roomAt, clueSpots: clueSpots,
     missionStations: missionStations, stairs: stairs, MEETING_BUTTON: MEETING_BUTTON,
+    floorLayout: floorLayout,
     angDiff: angDiff, DOOR_HALF: DOOR_HALF
   };
 });

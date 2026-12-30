@@ -118,6 +118,7 @@ function stateFor(lobby, me) {
     voteLeft: (lobby.phase === 'meeting' || lobby.phase === 'finalvote') ? Math.max(0, lobby.voteEndsAt - now()) : 0,
     voteKind: lobby.voteKind,
     votedIds: [...lobby.votes.keys()],
+    takenClues: [...lobby.clueTaken.entries()].filter(([, t]) => t > now()).map(([id]) => id),
     winner: lobby.winner, winReason: lobby.winReason,
     humanRange: humanRange([...lobby.players.values()].filter(p => !p.left).length)
   };
@@ -343,7 +344,7 @@ wss.on('connection', (ws) => {
             if (respawn <= now()) {
               lobby.clueTaken.set(spot.id, now() + 25000);
               const text = makeClue(lobby, me);
-              send(me, { t: 'clue', text });
+              send(me, { t: 'clue', text, spot: spot.id });
             }
           }
         }

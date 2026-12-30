@@ -2,16 +2,24 @@
 const S = window.Shared;
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// Write DOM only when the value actually changes (avoids layout thrash,
+// which is costly on large-screen tablets repainting a big stage).
+function setText(el, txt) { if (el._txt !== txt) { el._txt = txt; el.textContent = txt; } }
+function setDisp(el, disp) { if (el._disp !== disp) { el._disp = disp; el.style.display = disp; } }
 
 // Fit the (possibly CSS-rotated) stage to the *visible* viewport. Android
 // browsers report 100vh including area hidden behind browser chrome, which
 // clipped the rotated stage; visualViewport gives the real visible size.
+let _fitKey = '';
 function fitStage() {
   const vv = window.visualViewport;
   // Exact (unrounded) visible size + offset so the stage fills the visible
   // viewport edge-to-edge with no dark bars, even as browser chrome shows/hides.
   const w = vv ? vv.width : window.innerWidth;
   const h = vv ? vv.height : window.innerHeight;
+  const key = [w, h, vv ? vv.offsetLeft : 0, vv ? vv.offsetTop : 0].map(v => Math.round(v * 2)).join(',');
+  if (key === _fitKey) return;
+  _fitKey = key;
   const st = document.documentElement.style;
   st.setProperty('--vw', w + 'px');
   st.setProperty('--vh', h + 'px');
@@ -59,7 +67,25 @@ let ws = null, myId = null, myCode = null, state = null;
 let me = { x: 0, y: 0, floor: 0 };       // client-predicted position
 let seq = 0, lastSent = 0, roleShownFor = null, votedFor = undefined;
 let keys = {}, joyVec = { x: 0, y: 0 }, stepTimer = 0;
-const colorHex = (name) => (S.COLORS.find(c => c.name === name) || {}).hex || '#ccc';
+const _colorCache = {};
+const colorHex = (name) => _colorCache[name] || (_colorCache[name] = (S.COLORS.find(c => c.name === name) || {}).hex || '#ccc');
+// Cached per planet/floor geometry (rooms/layout/stations/clues/stairs) so the
+// frame loop and HUD don't rebuild arrays/objects every call.
+const _geoCache = {};
+function geo(planetKey, floor) {
+  const k = planetKey + '|' + floor;
+  return _geoCache[k] || (_geoCache[k] = {
+    rooms: S.roomsFor(planetKey, floor), layout: S.floorLayout(planetKey, floor),
+    clues: S.clueSpots(planetKey, floor), stations: S.missionStations(planetKey, floor),
+    stairs: S.stairs(floor)
+  });
+}
+function roomNameAt(planetKey, floor, x, y) {
+  const g = geo(planetKey, floor);
+  for (const room of g.rooms) if (S.roomNorm(room, x, y) < 1) return room.name;
+  for (const h of g.layout.hubs) if (Math.hypot(x - h.x, y - h.y) < h.r) return h.name;
+  return g.layout.corridorName;
+}
 const myPlayer = () => state && state.players.find(p => p.id === myId);
 const isHost = () => state && state.hostId === myId;
 
@@ -105,7 +131,7 @@ function onMsg(m) {
     $('homeErr').textContent = ''; $('lobbyErr').textContent = '';
     return;
   }
-  if (m.t === 'clue') { snd.clue(); toast('🔎 ' + m.text); return; }
+  if (m.t === 'clue') { snd.clue(); if (m.spot) hiddenClues[m.spot] = Date.now() + 25000; toast('🔎 ' + m.text); return; }
   if (m.t === 'mission') { openMission(m.mission); return; }
   if (m.t === 'missionResult') {
     closeMission(); toast(m.text);
@@ -238,45 +264,50 @@ function fmtTime(ms) {
 }
 function updateHud() {
   const mine = myPlayer(); if (!mine) return;
-  $('rolePill').textContent = mine.role === 'human' ? '🧑 Human (disguised)' : '👽 Alien';
-  $('floorPill').textContent = `Floor ${me.floor + 1}/3`;
-  const room = S.roomAt(state.settings.planet, me.floor, me.x, me.y);
-  const alive = state.players.filter(p => p.alive && !p.left).length;
-  $('roomPill').textContent = `📍 ${room.name} · 👥 ${alive} alive`;
-  $('timerPill').textContent = fmtTime(state.timeLeft);
-  $('clueCount').textContent = mine.clues ? mine.clues.length : 0;
+  setText($('rolePill'), mine.role === 'human' ? '🧑 Human (disguised)' : '👽 Alien');
+  setText($('floorPill'), `Floor ${me.floor + 1}/3`);
+  let alive = 0;
+  for (const p of state.players) if (p.alive && !p.left) alive++;
+  setText($('roomPill'), `📍 ${roomNameAt(state.settings.planet, me.floor, me.x, me.y)} · 👥 ${alive} alive`);
+  setText($('timerPill'), fmtTime(state.timeLeft));
+  setText($('clueCount'), String(mine.clues ? mine.clues.length : 0));
   const revealBtn = $('revealBtn');
-  if (!mine.alive) { revealBtn.disabled = true; revealBtn.textContent = 'Out 👻'; }
-  else if (mine.revealIn > 0) { revealBtn.disabled = true; revealBtn.textContent = `Reveal ${Math.ceil(mine.revealIn / 1000)}s`; }
-  else { revealBtn.disabled = false; revealBtn.textContent = 'Reveal!'; }
+  const rDis = !mine.alive || mine.revealIn > 0;
+  if (revealBtn.disabled !== rDis) revealBtn.disabled = rDis;
+  setText(revealBtn, !mine.alive ? 'Out 👻' : mine.revealIn > 0 ? `Reveal ${Math.ceil(mine.revealIn / 1000)}s` : 'Reveal!');
   const nearStation = nearestStation();
-  $('missionBtn').style.display = mine.alive && nearStation ? '' : 'none';
-  if (nearStation) $('missionBtn').textContent = `${nearStation.mission.icon} ${nearStation.mission.name}`;
+  setDisp($('missionBtn'), mine.alive && nearStation ? '' : 'none');
+  if (nearStation) setText($('missionBtn'), `${nearStation.mission.icon} ${nearStation.mission.name}`);
   const b = S.MEETING_BUTTON;
   const nearButton = me.floor === b.floor && Math.hypot(b.x - me.x, b.y - me.y) < 110;
-  $('meetingBtn').style.display = mine.alive && nearButton ? '' : 'none';
-  $('meetingBtn').textContent = `🚨 Meeting (${mine.meetingsLeft})`;
+  setDisp($('meetingBtn'), mine.alive && nearButton ? '' : 'none');
+  setText($('meetingBtn'), `🚨 Meeting (${mine.meetingsLeft})`);
   const powerBtn = $('powerBtn');
   if (mine.power === 'Speed' || mine.power === 'Invisible') {
-    powerBtn.style.display = ''; powerBtn.textContent = `⚡ Use ${mine.power}`;
+    setDisp(powerBtn, ''); setText(powerBtn, `⚡ Use ${mine.power}`);
   } else if (mine.power) {
-    powerBtn.style.display = ''; powerBtn.textContent = `🛡️ ${mine.power} ready`;
-  } else if (mine.speedIn > 0) { powerBtn.style.display = ''; powerBtn.textContent = `💨 Speed ${Math.ceil(mine.speedIn / 1000)}s`; }
-  else if (mine.invisibleIn > 0) { powerBtn.style.display = ''; powerBtn.textContent = `👻 Invisible ${Math.ceil(mine.invisibleIn / 1000)}s`; }
-  else powerBtn.style.display = 'none';
+    setDisp(powerBtn, ''); setText(powerBtn, `🛡️ ${mine.power} ready`);
+  } else if (mine.speedIn > 0) { setDisp(powerBtn, ''); setText(powerBtn, `💨 Speed ${Math.ceil(mine.speedIn / 1000)}s`); }
+  else if (mine.invisibleIn > 0) { setDisp(powerBtn, ''); setText(powerBtn, `👻 Invisible ${Math.ceil(mine.invisibleIn / 1000)}s`); }
+  else setDisp(powerBtn, 'none');
 }
 function nearestStation() {
   if (!state) return null;
-  return S.missionStations(state.settings.planet, me.floor)
+  return geo(state.settings.planet, me.floor).stations
     .find(s => Math.hypot(s.x - me.x, s.y - me.y) < 90) || null;
 }
 
 // ------------------------------------------------------------------ voting / results
+let _voteSig = '';
 function renderVote() {
+  const sig = state.phase + '|' + votedFor + '|' + state.votedIds.join(',') + '|' +
+    state.players.map(p => p.id + (p.alive && !p.left ? 1 : 0)).join(',');
+  if (sig === _voteSig) { setText($('voteTimer'), fmtTime(state.voteLeft)); return; }
+  _voteSig = sig;
   const final = state.phase === 'finalvote';
   $('voteTitle').textContent = final ? '⏰ Final vote!' : '🚨 Emergency meeting!';
   $('voteSub').textContent = final ? 'Time is up. Vote out a human — or they escape!' : 'Who is the human? Discuss and vote!';
-  $('voteTimer').textContent = fmtTime(state.voteLeft);
+  setText($('voteTimer'), fmtTime(state.voteLeft));
   if (votedFor !== undefined && !state.votedIds.includes(myId)) votedFor = undefined;
   $('voteGrid').innerHTML = state.players.filter(p => p.alive && !p.left).map(p => `
     <div class="voteCard ${votedFor === p.id ? 'picked' : ''}" data-id="${p.id}">
@@ -291,7 +322,11 @@ function renderVote() {
 $('skipBtn').onclick = () => { votedFor = 'skip'; snd.click(); send({ t: 'vote', target: 'skip' }); };
 
 let resultSounded = false;
+let _resultSig = '';
 function renderResults() {
+  const sig = state.winner + '|' + state.winReason + '|' + state.players.map(p => p.id + p.role + p.alive).join(',');
+  if (sig === _resultSig) return;
+  _resultSig = sig;
   const mine = myPlayer();
   const iWon = mine && mine.role === state.winner;
   $('resultEmoji').textContent = iWon ? '🏆' : '💀';
@@ -360,9 +395,9 @@ window.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; });
 window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
 
 const joy = $('joy'), knob = $('joyKnob');
-let joyId = null;
+let joyId = null, joyRect = null;
 function joyMove(e) {
-  const r = joy.getBoundingClientRect();
+  const r = joyRect || joy.getBoundingClientRect();
   const portrait = window.innerHeight > window.innerWidth;
   let dx = e.clientX - (r.left + r.width / 2);
   let dy = e.clientY - (r.top + r.height / 2);
@@ -373,21 +408,23 @@ function joyMove(e) {
   joyVec = { x: dx / max, y: dy / max };
   if (Math.hypot(joyVec.x, joyVec.y) < 0.18) joyVec = { x: 0, y: 0 };
 }
-joy.addEventListener('pointerdown', e => { joyId = e.pointerId; joy.setPointerCapture(joyId); joyMove(e); });
+joy.addEventListener('pointerdown', e => { joyId = e.pointerId; joyRect = joy.getBoundingClientRect(); joy.setPointerCapture(joyId); joyMove(e); });
 joy.addEventListener('pointermove', e => { if (e.pointerId === joyId) joyMove(e); });
-const joyEnd = e => { if (e.pointerId === joyId) { joyId = null; joyVec = { x: 0, y: 0 }; knob.style.transform = ''; } };
+const joyEnd = e => { if (e.pointerId === joyId) { joyId = null; joyRect = null; joyVec = { x: 0, y: 0 }; knob.style.transform = ''; } };
 joy.addEventListener('pointerup', joyEnd);
 joy.addEventListener('pointercancel', joyEnd);
 
 // ------------------------------------------------------------------ game loop
 const cv = $('cv'), ctx = cv.getContext('2d');
+const appEl = $('app');
+const missionOverlayEl = $('missionOverlay');
 let lastFrame = performance.now(), stairCooldown = 0;
 function loop(t) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.05, (t - lastFrame) / 1000); lastFrame = t;
   if (!state || state.phase === 'lobby') return;
   const mine = myPlayer();
-  if (state.phase === 'playing' && mine && mine.alive && !$('missionOverlay').classList.contains('on')) {
+  if (state.phase === 'playing' && mine && mine.alive && !missionOverlayEl.classList.contains('on')) {
     let vx = joyVec.x, vy = joyVec.y;
     if (keys['a'] || keys['arrowleft']) vx -= 1;
     if (keys['d'] || keys['arrowright']) vx += 1;
@@ -405,7 +442,7 @@ function loop(t) {
     // stairs
     stairCooldown -= dt;
     if (stairCooldown <= 0) {
-      for (const pad of S.stairs(me.floor)) {
+      for (const pad of geo(state.settings.planet, me.floor).stairs) {
         if (Math.hypot(pad.x - me.x, pad.y - me.y) < 52) {
           me.floor += pad.dir; stairCooldown = 1.2; snd.click();
           banner(`Floor ${me.floor + 1}`, 1400);
@@ -419,24 +456,56 @@ function loop(t) {
   }
   draw();
   drawMinimap();
-  if (state.phase === 'meeting' || state.phase === 'finalvote') $('voteTimer').textContent = fmtTime(state.voteLeft);
-  if (state.phase === 'playing') { state.timeLeft = Math.max(0, state.timeLeft - dt * 1000); $('timerPill').textContent = fmtTime(state.timeLeft); }
+  if (state.phase === 'meeting' || state.phase === 'finalvote') setText($('voteTimer'), fmtTime(state.voteLeft));
+  if (state.phase === 'playing') { state.timeLeft = Math.max(0, state.timeLeft - dt * 1000); setText($('timerPill'), fmtTime(state.timeLeft)); }
 }
 requestAnimationFrame(loop);
 
-function drawAlien(x, y, scale, color, antennae, name, isMe, ghost) {
+// Per-player walk-cycle state, driven by actual distance moved (so Speed
+// power naturally cycles faster). Own + remote players alike.
+const animState = {};
+function animFor(id, x, y, nowMs) {
+  let a = animState[id];
+  if (!a) a = animState[id] = { x, y, phase: Math.random() * 6, moving: 0, facing: 1, last: nowMs, seed: Math.random() * 10 };
+  const dt = Math.max(1, nowMs - a.last) / 1000; a.last = nowMs;
+  const dx = x - a.x, dy = y - a.y, dist = Math.hypot(dx, dy);
+  a.x = x; a.y = y;
+  if (dist > 0.5) {
+    a.phase += dist * 0.085;                       // stride length
+    if (Math.abs(dx) > 0.4) a.facing = dx > 0 ? 1 : -1;
+    a.moving = Math.min(1, a.moving + dt * 7);
+    a.speed = dist / dt;
+  } else {
+    a.moving = Math.max(0, a.moving - dt * 5);
+    a.speed = 0;
+  }
+  a.blink = ((nowMs / 1000 + a.seed) % 3.4) < 0.12;
+  a.time = nowMs / 1000;
+  return a;
+}
+
+const _nameW = {};
+function drawAlien(x, y, scale, color, antennae, name, isMe, ghost, anim) {
+  anim = anim || { phase: 0, moving: 0, facing: 1, blink: false, time: 0, seed: 0 };
+  const mv = anim.moving, ph = anim.phase;
+  const bob = -Math.abs(Math.sin(ph)) * 5 * mv + Math.sin(anim.time * 2.2 + anim.seed) * 1.3 * (1 - mv); // walk bob / idle breathe
+  const squash = 1 + Math.sin(ph * 2) * 0.045 * mv;
   ctx.save();
-  ctx.translate(x, y); ctx.scale(scale, scale);
+  ctx.translate(x, y + bob * scale);
+  ctx.rotate(anim.facing * 0.07 * mv);            // lean into the walk
+  ctx.scale(anim.facing * scale, scale * squash); // face left/right
   if (ghost) ctx.globalAlpha = 0.45;
   ctx.fillStyle = '#0006';
   ctx.beginPath(); ctx.ellipse(0, 26, 20, 7, 0, 0, Math.PI * 2); ctx.fill();
   // antennae
   ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.lineCap = 'round';
   const offs = antennae === 1 ? [0] : antennae === 2 ? [-10, 10] : [-14, 0, 14];
+  const sway = Math.sin(ph) * 4 * mv + Math.sin(anim.time * 2.2 + anim.seed) * 1.2;
   for (const o of offs) {
-    ctx.beginPath(); ctx.moveTo(o * 0.6, -34); ctx.quadraticCurveTo(o, -48, o * 1.15, -56); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(o * 0.6, -34);
+    ctx.quadraticCurveTo(o + sway * 0.6, -48, o * 1.15 + sway, -56 - Math.abs(Math.sin(ph)) * 3 * mv); ctx.stroke();
     ctx.fillStyle = '#fde68a';
-    ctx.beginPath(); ctx.arc(o * 1.15, -58, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(o * 1.15 + sway, -58 - Math.abs(Math.sin(ph)) * 3 * mv, 5, 0, Math.PI * 2); ctx.fill();
   }
   // body + head (one chubby baby alien)
   ctx.fillStyle = color;
@@ -451,14 +520,19 @@ function drawAlien(x, y, scale, color, antennae, name, isMe, ghost) {
   ctx.beginPath(); ctx.ellipse(0, 14, 11, 13, 0, 0, Math.PI * 2); ctx.fill();
   // arms + feet
   ctx.fillStyle = color;
-  ctx.beginPath(); ctx.ellipse(-23, 6, 7, 12, 0.5, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(23, 6, 7, 12, -0.5, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(-11, 31, 9, 5, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(11, 31, 9, 5, 0, 0, Math.PI * 2); ctx.fill();
+  const swing = Math.sin(ph) * 0.75 * mv;
+  ctx.save(); ctx.translate(-21, -2); ctx.rotate(0.5 + swing);
+  ctx.beginPath(); ctx.ellipse(0, 9, 7, 12, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  ctx.save(); ctx.translate(21, -2); ctx.rotate(-0.5 - swing);
+  ctx.beginPath(); ctx.ellipse(0, 9, 7, 12, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  const stepL = Math.max(0, Math.sin(ph)) * mv, stepR = Math.max(0, -Math.sin(ph)) * mv;
+  ctx.beginPath(); ctx.ellipse(-11 + stepL * 5, 31 - stepL * 6, 9, 5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(11 + stepR * 5, 31 - stepR * 6, 9, 5, 0, 0, Math.PI * 2); ctx.fill();
   // eyes + smile
   ctx.fillStyle = '#111827';
-  ctx.beginPath(); ctx.ellipse(-9, -22, 5.5, 7.5, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(9, -22, 5.5, 7.5, 0, 0, Math.PI * 2); ctx.fill();
+  const eyeRy = anim.blink ? 1 : 7.5;
+  ctx.beginPath(); ctx.ellipse(-9, -22, 5.5, eyeRy, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(9, -22, 5.5, eyeRy, 0, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#fff';
   ctx.beginPath(); ctx.arc(-10.5, -25, 2, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(7.5, -25, 2, 0, Math.PI * 2); ctx.fill();
@@ -469,7 +543,8 @@ function drawAlien(x, y, scale, color, antennae, name, isMe, ghost) {
     const fs = Math.max(12, Math.min(16, 17 * scale));
     ctx.font = `700 ${fs}px system-ui`;
     ctx.textAlign = 'center';
-    const w = ctx.measureText(name).width + 16, ph = fs + 8;
+    const _nk = name + '|' + fs;
+    const w = (_nameW[_nk] || (_nameW[_nk] = ctx.measureText(name).width + 16)), ph = fs + 8;
     const py = y - 68 * scale - ph;
     ctx.fillStyle = isMe ? '#f59e0bcc' : '#000a';
     ctx.beginPath(); ctx.roundRect(x - w / 2, py, w, ph, ph / 2); ctx.fill();
@@ -488,64 +563,132 @@ function seeded(seed) {
     return ((t ^ t >>> 14) >>> 0) / 4294967296;
   };
 }
-function roomPath(room, zoom, k) {
+function roomPath(room, zoom, k, g) {
+  g = g || ctx;
   k = k || 1;
-  ctx.beginPath();
+  g.beginPath();
   if (room.shape === 'wedge') {
-    ctx.moveTo(-room.r * 1.05 * zoom * k, 0);
-    ctx.quadraticCurveTo(-room.r * 0.2 * zoom * k, -room.r * zoom * k, room.r * 0.75 * zoom * k, -room.r * 0.72 * zoom * k);
-    ctx.quadraticCurveTo(room.r * 1.05 * zoom * k, 0, room.r * 0.75 * zoom * k, room.r * 0.72 * zoom * k);
-    ctx.quadraticCurveTo(-room.r * 0.2 * zoom * k, room.r * zoom * k, -room.r * 1.05 * zoom * k, 0);
+    g.moveTo(-room.r * 1.05 * zoom * k, 0);
+    g.quadraticCurveTo(-room.r * 0.2 * zoom * k, -room.r * zoom * k, room.r * 0.75 * zoom * k, -room.r * 0.72 * zoom * k);
+    g.quadraticCurveTo(room.r * 1.05 * zoom * k, 0, room.r * 0.75 * zoom * k, room.r * 0.72 * zoom * k);
+    g.quadraticCurveTo(-room.r * 0.2 * zoom * k, room.r * zoom * k, -room.r * 1.05 * zoom * k, 0);
   } else {
-    ctx.ellipse(0, 0, room.rx * zoom * k, room.ry * zoom * k, 0, 0, Math.PI * 2);
+    g.ellipse(0, 0, room.rx * zoom * k, room.ry * zoom * k, 0, 0, Math.PI * 2);
   }
 }
 
-function draw() {
-  const app = $('app');
-  const W = app.clientWidth, H = app.clientHeight;
-  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-  const planetKey = state.settings.planet;
+// ---- Static map layer ----------------------------------------------------
+// The whole floor (patterns, decor, corridors, rooms, doors, labels, stairs)
+// is pre-rendered ONCE per planet/floor into an offscreen canvas; each frame
+// just blits the camera window. This was the tablet killer: hundreds of
+// gradients/shadows/decor paths repainted over a large screen every frame.
+// Scale is capped lower only on large touch screens (tablets); phone/laptop
+// keep full resolution.
+const _staticCache = new Map();
+const _coarsePointer = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+function isLargeTouch(W, H) { return _coarsePointer && Math.min(W, H) >= 600; }
+function staticLayer(planetKey, floor, zoom, W, H) {
+  const cap = isLargeTouch(W, H) ? 1.0 : 2.0;
+  const scale = Math.ceil(Math.min(zoom, cap) * 4) / 4 || 0.25;
+  const key = planetKey + '|' + floor + '|' + scale;
+  let layer = _staticCache.get(key);
+  if (layer) { _staticCache.delete(key); _staticCache.set(key, layer); return layer; }
+  const size = Math.ceil(S.WORLD_R * 2 * scale);
+  const canvas = document.createElement('canvas');
+  canvas.width = size; canvas.height = size;
+  drawStaticMap(canvas.getContext('2d'), planetKey, floor, scale, size);
+  layer = { canvas, scale };
+  _staticCache.set(key, layer);
+  // Bound cached pixels (~13M): tablets keep all 3 floors, a big laptop
+  // layer evicts older floors instead of holding hundreds of MB.
+  let px = 0;
+  for (const l of _staticCache.values()) px += l.canvas.width * l.canvas.height;
+  while (_staticCache.size > 1 && px > 13000000) {
+    const k0 = _staticCache.keys().next().value;
+    px -= _staticCache.get(k0).canvas.width ** 2;
+    _staticCache.delete(k0);
+  }
+  prewarmStatic(planetKey, floor, zoom, W, H);
+  return layer;
+}
+let _prewarmKey = '';
+function prewarmStatic(planetKey, floor, zoom, W, H) {
+  const k = planetKey + '|' + W + 'x' + H;
+  if (_prewarmKey === k) return;
+  _prewarmKey = k;
+  // Build the other floors during idle time so stairs never hitch.
+  [0, 1, 2].filter(f => f !== floor).forEach((f, i) => {
+    const run = () => { if (state && state.settings.planet === planetKey) staticLayer(planetKey, f, zoom, W, H); };
+    if (window.requestIdleCallback) requestIdleCallback(run, { timeout: 2500 + i * 1500 });
+    else setTimeout(run, 1200 + i * 1200);
+  });
+}
+function drawStaticMap(ctx, planetKey, floor, zoom, W) {
+  const H = W;
   const planet = S.PLANETS[planetKey];
+  const X = (wx) => (wx + S.WORLD_R) * zoom, Y = (wy) => (wy + S.WORLD_R) * zoom;
+  const g = geo(planetKey, floor);
+  const rooms = g.rooms, layout = g.layout, stairsList = g.stairs;
+  const seedBase = (planetKey === 'zorvia' ? 11 : planetKey === 'lunaris' ? 101 : 1009) + floor * 7919;
   ctx.fillStyle = planet.bg; ctx.fillRect(0, 0, W, H);
-  // Close camera like the Muse version: on a phone ~325 world units of height
-  // visible (~half the old visible width — part of one room, not the whole
-  // hall); desktop a bit wider. Character ~1/6 of screen height (below).
-  const viewH = clamp(H * 0.9, 300, 520);
-  const zoom = H / viewH;
-  const camX = W / 2 - me.x * zoom, camY = H / 2 - me.y * zoom;
-  const X = (wx) => camX + wx * zoom, Y = (wy) => camY + wy * zoom;
-  const onScreen = (wx, wy, m) => { const sx = X(wx), sy = Y(wy); return sx > -m && sx < W + m && sy > -m && sy < H + m; };
-  const rooms = S.roomsFor(planetKey, me.floor);
-  const seedBase = (planetKey === 'zorvia' ? 11 : planetKey === 'lunaris' ? 101 : 1009) + me.floor * 7919;
-
   // ---- floor disc with patterned bands
   ctx.save();
   ctx.beginPath(); ctx.arc(X(0), Y(0), S.WORLD_R * zoom, 0, Math.PI * 2); ctx.clip();
   ctx.fillStyle = planet.floor; ctx.fillRect(0, 0, W, H);
-  for (let r = S.WORLD_R; r > 0; r -= 106) {
-    ctx.fillStyle = ((r / 106) | 0) % 2 ? planet.floorAlt : planet.floor;
-    ctx.globalAlpha = 0.55;
-    ctx.beginPath(); ctx.arc(X(0), Y(0), r * zoom, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  // radial seams
-  ctx.strokeStyle = planet.wall; ctx.globalAlpha = 0.14; ctx.lineWidth = Math.max(1, 2 * zoom);
-  for (let i = 0; i < 16; i++) {
-    const a = i / 16 * Math.PI * 2;
+  if (layout.pattern === 'grid') {
+    // Floor 2: checkerboard tiles
+    const tile = 118;
+    for (let gx = -8; gx < 8; gx++) for (let gy = -8; gy < 8; gy++) {
+      ctx.fillStyle = (gx + gy) % 2 ? planet.floorAlt : planet.floor;
+      ctx.globalAlpha = 0.6;
+      ctx.fillRect(X(gx * tile), Y(gy * tile), tile * zoom, tile * zoom);
+    }
+    ctx.globalAlpha = 1;
+  } else if (layout.pattern === 'spiral') {
+    // Floor 3: spiral bands winding out from between the twin halls
+    for (let r = S.WORLD_R; r > 0; r -= 132) {
+      ctx.fillStyle = ((r / 132) | 0) % 2 ? planet.floorAlt : planet.floor;
+      ctx.globalAlpha = 0.5;
+      ctx.beginPath(); ctx.arc(X(20), Y(40), r * zoom, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = layout.accent; ctx.globalAlpha = 0.35;
+    ctx.lineWidth = Math.max(2, 7 * zoom); ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(X(Math.cos(a) * S.HUB_R), Y(Math.sin(a) * S.HUB_R));
-    ctx.lineTo(X(Math.cos(a) * S.WORLD_R), Y(Math.sin(a) * S.WORLD_R));
-    ctx.stroke();
+    for (let t = 0; t <= Math.PI * 5.2; t += 0.08) {
+      const rr = 60 + t * 46, sx = X(20 + Math.cos(t) * rr), sy = Y(40 + Math.sin(t) * rr);
+      t === 0 ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy);
+    }
+    ctx.stroke(); ctx.globalAlpha = 1;
+  } else {
+    // Floor 1: concentric rings + radial seams
+    for (let r = S.WORLD_R; r > 0; r -= 106) {
+      ctx.fillStyle = ((r / 106) | 0) % 2 ? planet.floorAlt : planet.floor;
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath(); ctx.arc(X(0), Y(0), r * zoom, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = planet.wall; ctx.globalAlpha = 0.14; ctx.lineWidth = Math.max(1, 2 * zoom);
+    for (let i = 0; i < 16; i++) {
+      const a = i / 16 * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(X(Math.cos(a) * S.HUB_R), Y(Math.sin(a) * S.HUB_R));
+      ctx.lineTo(X(Math.cos(a) * S.WORLD_R), Y(Math.sin(a) * S.WORLD_R));
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
   }
-  ctx.globalAlpha = 1;
+  // per-floor tint so floors feel different at a glance
+  if (floor > 0) {
+    ctx.fillStyle = layout.accent; ctx.globalAlpha = floor === 1 ? 0.07 : 0.12;
+    ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+  }
 
   // ---- themed floor decorations
   const rnd = seeded(seedBase);
   for (let i = 0; i < 240; i++) {
     const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * (S.WORLD_R - 30);
     const wx = Math.cos(a) * d, wy = Math.sin(a) * d, s = 0.6 + rnd();
-    if (!onScreen(wx, wy, 60)) continue;
     const sx = X(wx), sy = Y(wy);
     if (planetKey === 'zorvia') {
       if (i % 5 === 0) { // ice crack
@@ -588,47 +731,68 @@ function draw() {
     }
   }
 
-  // ---- ring corridor between hub and rooms
-  ctx.strokeStyle = planet.corridor; ctx.lineWidth = 138 * zoom;
-  ctx.beginPath(); ctx.arc(X(0), Y(0), 318 * zoom, 0, Math.PI * 2); ctx.stroke();
-  ctx.strokeStyle = planet.accent; ctx.globalAlpha = 0.5;
-  ctx.lineWidth = Math.max(1.5, 3 * zoom); ctx.setLineDash([16 * zoom, 14 * zoom]);
-  ctx.beginPath(); ctx.arc(X(0), Y(0), 318 * zoom, 0, Math.PI * 2); ctx.stroke();
-  ctx.setLineDash([]); ctx.globalAlpha = 1;
-
-  // ---- central hall
-  const hubGrad = ctx.createRadialGradient(X(0), Y(0), 10, X(0), Y(0), S.HUB_R * zoom);
-  hubGrad.addColorStop(0, planet.hub); hubGrad.addColorStop(1, planet.corridor);
-  ctx.fillStyle = hubGrad;
-  ctx.beginPath(); ctx.arc(X(0), Y(0), S.HUB_R * zoom, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = planet.wall; ctx.globalAlpha = 0.55; ctx.lineWidth = Math.max(2, 4 * zoom);
-  ctx.beginPath(); ctx.arc(X(0), Y(0), S.HUB_R * zoom, 0, Math.PI * 2); ctx.stroke();
-  ctx.globalAlpha = 0.35; ctx.lineWidth = Math.max(1, 2 * zoom);
-  for (const rr of [0.72, 0.45]) {
-    ctx.beginPath(); ctx.arc(X(0), Y(0), S.HUB_R * rr * zoom, 0, Math.PI * 2); ctx.stroke();
+  // ---- corridors + hall(s), shape depends on the floor layout
+  ctx.lineCap = 'round';
+  if (layout.kind === 'ring') {
+    ctx.strokeStyle = planet.corridor; ctx.lineWidth = 138 * zoom;
+    ctx.beginPath(); ctx.arc(X(0), Y(0), 318 * zoom, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = planet.accent; ctx.globalAlpha = 0.5;
+    ctx.lineWidth = Math.max(1.5, 3 * zoom); ctx.setLineDash([16 * zoom, 14 * zoom]);
+    ctx.beginPath(); ctx.arc(X(0), Y(0), 318 * zoom, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+  } else if (layout.kind === 'cross') {
+    // plus-shaped corridors reaching to the outer wall
+    ctx.strokeStyle = planet.corridor; ctx.lineWidth = 196 * zoom;
+    ctx.beginPath(); ctx.moveTo(X(-S.WORLD_R), Y(0)); ctx.lineTo(X(S.WORLD_R), Y(0)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(X(0), Y(-S.WORLD_R)); ctx.lineTo(X(0), Y(S.WORLD_R)); ctx.stroke();
+    ctx.strokeStyle = layout.accent; ctx.globalAlpha = 0.55;
+    ctx.lineWidth = Math.max(1.5, 3 * zoom); ctx.setLineDash([16 * zoom, 14 * zoom]);
+    ctx.beginPath(); ctx.moveTo(X(-S.WORLD_R), Y(0)); ctx.lineTo(X(S.WORLD_R), Y(0)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(X(0), Y(-S.WORLD_R)); ctx.lineTo(X(0), Y(S.WORLD_R)); ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+  } else {
+    // twin halls joined by a wide bridge corridor
+    const [hA, hB] = layout.hubs;
+    ctx.strokeStyle = planet.corridor; ctx.lineWidth = 190 * zoom;
+    ctx.beginPath(); ctx.moveTo(X(hA.x), Y(hA.y)); ctx.lineTo(X(hB.x), Y(hB.y)); ctx.stroke();
+    ctx.strokeStyle = layout.accent; ctx.globalAlpha = 0.55;
+    ctx.lineWidth = Math.max(1.5, 3 * zoom); ctx.setLineDash([16 * zoom, 14 * zoom]);
+    ctx.beginPath(); ctx.moveTo(X(hA.x), Y(hA.y)); ctx.lineTo(X(hB.x), Y(hB.y)); ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
   }
-  ctx.globalAlpha = 1;
-  if (onScreen(0, 0, 300)) {
-    ctx.font = `${34 * zoom}px system-ui`; ctx.textAlign = 'center';
-    ctx.globalAlpha = 0.8;
-    ctx.fillText(planet.icon, X(0), Y(-S.HUB_R * 0.62) + 12 * zoom);
+  for (const hub of layout.hubs) {
+    const hubGrad = ctx.createRadialGradient(X(hub.x), Y(hub.y), 10, X(hub.x), Y(hub.y), hub.r * zoom);
+    hubGrad.addColorStop(0, planet.hub); hubGrad.addColorStop(1, planet.corridor);
+    ctx.fillStyle = hubGrad;
+    ctx.beginPath(); ctx.arc(X(hub.x), Y(hub.y), hub.r * zoom, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = planet.wall; ctx.globalAlpha = 0.55; ctx.lineWidth = Math.max(2, 4 * zoom);
+    ctx.beginPath(); ctx.arc(X(hub.x), Y(hub.y), hub.r * zoom, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = 0.35; ctx.lineWidth = Math.max(1, 2 * zoom);
+    for (const rr of [0.72, 0.45]) {
+      ctx.beginPath(); ctx.arc(X(hub.x), Y(hub.y), hub.r * rr * zoom, 0, Math.PI * 2); ctx.stroke();
+    }
     ctx.globalAlpha = 1;
+    {
+      ctx.font = `${34 * zoom}px system-ui`; ctx.textAlign = 'center';
+      ctx.globalAlpha = 0.8;
+      ctx.fillText(planet.icon, X(hub.x), Y(hub.y - hub.r * 0.62) + 12 * zoom);
+      ctx.globalAlpha = 1;
+    }
   }
   ctx.restore(); // unclip floor
 
   // ---- rooms
   for (const room of rooms) {
-    if (!onScreen(room.cx, room.cy, 340 * zoom)) continue;
     ctx.save();
     ctx.translate(X(room.cx), Y(room.cy)); ctx.rotate(room.angle);
     ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 14 * zoom; ctx.shadowOffsetY = 5 * zoom;
     const rg = ctx.createRadialGradient(0, 0, 10, 0, 0, room.rx * zoom);
     rg.addColorStop(0, planet.room); rg.addColorStop(1, planet.floorAlt);
     ctx.fillStyle = rg;
-    roomPath(room, zoom); ctx.fill();
+    roomPath(room, zoom, 1, ctx); ctx.fill();
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
     // interior decorations, clipped to the room
-    ctx.save(); roomPath(room, zoom); ctx.clip();
+    ctx.save(); roomPath(room, zoom, 1, ctx); ctx.clip();
     const rr2 = seeded(seedBase + room.idx * 131);
     for (let i = 0; i < 26; i++) {
       const lx = (rr2() - 0.5) * 1.7 * room.rx * zoom, ly = (rr2() - 0.5) * 1.7 * room.ry * zoom;
@@ -674,16 +838,16 @@ function draw() {
     ctx.restore();
     // inner trim + wall
     ctx.strokeStyle = planet.accent; ctx.globalAlpha = 0.45; ctx.lineWidth = Math.max(1.5, 3 * zoom);
-    roomPath(room, zoom, 0.9); ctx.stroke(); ctx.globalAlpha = 1;
+    roomPath(room, zoom, 0.9, ctx); ctx.stroke(); ctx.globalAlpha = 1;
     ctx.strokeStyle = planet.wall; ctx.lineWidth = Math.max(3, 6.5 * zoom);
-    roomPath(room, zoom); ctx.stroke();
+    roomPath(room, zoom, 1, ctx); ctx.stroke();
     ctx.restore();
 
     // door opening: gap in the wall, glowing threshold + posts
     const dp = S.doorPoint(room);
     ctx.fillStyle = planet.corridor;
     ctx.beginPath(); ctx.arc(X(dp.x), Y(dp.y), 42 * zoom, 0, Math.PI * 2); ctx.fill();
-    const perp = room.angle + Math.PI / 2;
+    const perp = room.doorAngle + Math.PI / 2;
     ctx.strokeStyle = planet.accent; ctx.lineWidth = Math.max(2.5, 5 * zoom); ctx.lineCap = 'round';
     ctx.shadowColor = planet.accent; ctx.shadowBlur = 10 * zoom;
     ctx.beginPath();
@@ -715,8 +879,7 @@ function draw() {
   ctx.globalAlpha = 1;
 
   // ---- stairs + meeting button (reasonable size)
-  for (const pad of S.stairs(me.floor)) {
-    if (!onScreen(pad.x, pad.y, 120)) continue;
+  for (const pad of stairsList) {
     ctx.fillStyle = 'rgba(14,165,233,0.9)';
     ctx.shadowColor = 'rgba(14,165,233,0.8)'; ctx.shadowBlur = 12 * zoom;
     ctx.beginPath(); ctx.arc(X(pad.x), Y(pad.y), 36 * zoom, 0, Math.PI * 2); ctx.fill();
@@ -725,7 +888,7 @@ function draw() {
     ctx.fillStyle = '#fff'; ctx.font = `800 ${clamp(16 * zoom, 11, 18)}px system-ui`; ctx.textAlign = 'center';
     ctx.fillText(pad.label, X(pad.x), Y(pad.y) + 6 * zoom);
   }
-  if (me.floor === S.MEETING_BUTTON.floor && onScreen(0, 0, 120)) {
+  if (floor === S.MEETING_BUTTON.floor) {
     ctx.fillStyle = '#dc2626';
     ctx.shadowColor = 'rgba(220,38,38,0.8)'; ctx.shadowBlur = 12 * zoom;
     ctx.beginPath(); ctx.arc(X(0), Y(0), 34 * zoom, 0, Math.PI * 2); ctx.fill();
@@ -734,24 +897,77 @@ function draw() {
     ctx.font = `${26 * zoom}px system-ui`; ctx.textAlign = 'center';
     ctx.fillText('🚨', X(0), Y(0) + 9 * zoom);
   }
+}
+
+// Pre-rendered fog vignette sprite (drawn scaled each frame instead of
+// building a full-screen radial gradient every frame).
+let _fogSprite = null;
+function fogSprite() {
+  if (_fogSprite) return _fogSprite;
+  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(256, 256, 256 * 0.55, 256, 256, 256);
+  grad.addColorStop(0, 'rgba(2,6,23,0)');
+  grad.addColorStop(0.78, 'rgba(2,6,23,0.5)');
+  grad.addColorStop(1, 'rgba(2,6,23,0.96)');
+  g.fillStyle = grad; g.fillRect(0, 0, 512, 512);
+  return (_fogSprite = c);
+}
+
+const _sortedBuf = [];
+function draw() {
+  const W = appEl.clientWidth, H = appEl.clientHeight;
+  if (!W || !H) return;
+  // Backing-store cap ONLY for large touch screens (tablets): phone and
+  // laptop render at full CSS resolution exactly as before. (Canvas was
+  // already 1x CSS pixels, so this only trims very large tablet stages.)
+  let rs = 1;
+  if (isLargeTouch(W, H) && W * H > 950000) rs = Math.max(0.7, Math.sqrt(950000 / (W * H)));
+  const bw = Math.round(W * rs), bh = Math.round(H * rs);
+  if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
+  ctx.setTransform(rs, 0, 0, rs, 0, 0);
+  const planetKey = state.settings.planet;
+  const planet = S.PLANETS[planetKey];
+  ctx.fillStyle = planet.bg; ctx.fillRect(0, 0, W, H);
+  // Close camera like the Muse version (unchanged framing).
+  const viewH = clamp(H * 0.9, 300, 520);
+  const zoom = H / viewH;
+  const camX = W / 2 - me.x * zoom, camY = H / 2 - me.y * zoom;
+  const X = (wx) => camX + wx * zoom, Y = (wy) => camY + wy * zoom;
+  const onScreen = (wx, wy, m) => { const sx = X(wx), sy = Y(wy); return sx > -m && sx < W + m && sy > -m && sy < H + m; };
+  // Blit the pre-rendered static floor (camera window only).
+  const layer = staticLayer(planetKey, me.floor, zoom, W, H);
+  const ls = layer.scale, worldPx = S.WORLD_R * 2 * ls;
+  let sx = (me.x - W / (2 * zoom) + S.WORLD_R) * ls;
+  let sy = (me.y - H / (2 * zoom) + S.WORLD_R) * ls;
+  const sw = W / zoom * ls, sh = H / zoom * ls;
+  const dx = sx < 0 ? -sx / ls * zoom : 0, dy = sy < 0 ? -sy / ls * zoom : 0;
+  const cx0 = Math.max(0, sx), cy0 = Math.max(0, sy);
+  const cx1 = Math.min(worldPx, sx + sw), cy1 = Math.min(worldPx, sy + sh);
+  if (cx1 > cx0 && cy1 > cy0) {
+    ctx.drawImage(layer.canvas, cx0, cy0, cx1 - cx0, cy1 - cy0,
+      dx, dy, (cx1 - cx0) / ls * zoom, (cy1 - cy0) / ls * zoom);
+  }
   // ---- clue spots + mission stations
   ctx.textAlign = 'center';
-  for (const spot of S.clueSpots(planetKey, me.floor)) {
+  const takenClues = new Set(state.takenClues || []);
+  for (const spot of geo(planetKey, me.floor).clues) {
+    if (takenClues.has(spot.id) || (hiddenClues[spot.id] || 0) > Date.now()) continue; // taken = gone
     if (!onScreen(spot.x, spot.y, 80)) continue;
+    ctx.fillStyle = 'rgba(250,204,21,0.35)';
+    ctx.beginPath(); ctx.arc(X(spot.x), Y(spot.y), 27 * zoom, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#facc15';
-    ctx.shadowColor = 'rgba(250,204,21,0.9)'; ctx.shadowBlur = 10 * zoom;
     ctx.beginPath(); ctx.arc(X(spot.x), Y(spot.y), 19 * zoom, 0, Math.PI * 2); ctx.fill();
-    ctx.shadowBlur = 0;
     ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1.5, 2.5 * zoom); ctx.stroke();
     ctx.font = `${20 * zoom}px system-ui`;
     ctx.fillText('🔎', X(spot.x), Y(spot.y) + 7 * zoom);
   }
-  for (const st of S.missionStations(planetKey, me.floor)) {
+  for (const st of geo(planetKey, me.floor).stations) {
     if (!onScreen(st.x, st.y, 90)) continue;
+    ctx.fillStyle = 'rgba(168,85,247,0.35)';
+    ctx.beginPath(); ctx.arc(X(st.x), Y(st.y), 37 * zoom, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#7c3aed';
-    ctx.shadowColor = 'rgba(168,85,247,0.9)'; ctx.shadowBlur = 12 * zoom;
     ctx.beginPath(); ctx.arc(X(st.x), Y(st.y), 27 * zoom, 0, Math.PI * 2); ctx.fill();
-    ctx.shadowBlur = 0;
     ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(2, 3 * zoom); ctx.stroke();
     ctx.font = `${25 * zoom}px system-ui`;
     ctx.fillText(st.mission.icon, X(st.x), Y(st.y) + 9 * zoom);
@@ -759,9 +975,11 @@ function draw() {
 
   // ---- players (server already fog-filters visibility)
   const charScale = clamp(H / 560, 0.55, 1.05); // alien ~94*scale px ≈ 1/6 of screen height
-  const sorted = [...state.players].sort((a, b) => (a.y || 0) - (b.y || 0));
+  const sorted = _sortedBuf; sorted.length = 0;
+  for (const p of state.players) if (p.visible && !p.left && p.floor === me.floor) sorted.push(p);
+  sorted.sort((a, b) => (a.y || 0) - (b.y || 0));
+  const nowMs = performance.now();
   for (const p of sorted) {
-    if (!p.visible || p.left || p.floor !== me.floor) continue;
     const isMe = p.id === myId;
     const px = isMe ? me.x : p.x, py = isMe ? me.y : p.y;
     if (px === undefined) continue;
@@ -769,41 +987,66 @@ function draw() {
       ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.ellipse(X(px), Y(py) + 27 * charScale, 25 * charScale, 8 * charScale, 0, 0, Math.PI * 2); ctx.stroke();
     }
-    drawAlien(X(px), Y(py), charScale, colorHex(p.color), p.antennae, p.name, isMe, !p.alive);
+    drawAlien(X(px), Y(py), charScale, colorHex(p.color), p.antennae, p.name, isMe, !p.alive, animFor(p.id, px, py, nowMs));
     if (!p.alive) {
       ctx.font = `${24 * charScale}px system-ui`; ctx.textAlign = 'center';
       ctx.fillText(p.role === 'human' ? '🧑' : '👻', X(px), Y(py) - 54 * charScale);
     }
   }
 
-  // ---- fog of war: elliptical, matched to screen aspect so the map reaches
-  // every edge (no dark bars) while corners stay dark. Players are already
-  // server-filtered by VISION_R, so this is purely the visual vignette.
-  ctx.save();
-  ctx.translate(W / 2, H / 2);
-  ctx.scale(W / H, 1);
-  const fogR = H * 0.64;
-  const grad = ctx.createRadialGradient(0, 0, fogR * 0.55, 0, 0, fogR);
-  grad.addColorStop(0, 'rgba(2,6,23,0)');
-  grad.addColorStop(0.78, 'rgba(2,6,23,0.5)');
-  grad.addColorStop(1, 'rgba(2,6,23,0.96)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(-H / 2, -H / 2, H, H);
-  ctx.restore();
+  // ---- fog of war: pre-rendered elliptical vignette sprite, map reaches
+  // every edge (no dark bars), corners stay dark. Players are already
+  // server-filtered by VISION_R, so this is purely visual.
+  ctx.drawImage(fogSprite(), -W * 0.14, -H * 0.14, W * 1.28, H * 1.28);
 }
 
+const mmEl = $('minimap'), mmCtx = mmEl.getContext('2d');
+let _mmStatic = null, _mmKey = '', _mmLast = 0;
 function drawMinimap() {
-  const mm = $('minimap'), g = mm.getContext('2d');
-  const planet = S.PLANETS[state.settings.planet];
+  const now = performance.now();
+  if (now - _mmLast < 120) return; // ~8fps is plenty for a minimap dot
+  _mmLast = now;
+  const planetKey = state.settings.planet;
+  const key = planetKey + '|' + me.floor;
+  if (key !== _mmKey) {
+    _mmKey = key;
+    if (!_mmStatic) { _mmStatic = document.createElement('canvas'); _mmStatic.width = _mmStatic.height = 208; }
+    drawMinimapStatic(_mmStatic.getContext('2d'), planetKey, me.floor);
+  }
+  const g = mmCtx, c = 104, scale = 100 / S.WORLD_R;
+  g.clearRect(0, 0, 208, 208);
+  g.drawImage(_mmStatic, 0, 0);
+  const mine = myPlayer();
+  g.fillStyle = mine ? colorHex(mine.color) : '#fff';
+  g.strokeStyle = '#fff'; g.lineWidth = 2;
+  g.beginPath(); g.arc(c + me.x * scale, c + me.y * scale, 7, 0, Math.PI * 2); g.fill(); g.stroke();
+}
+function drawMinimapStatic(g, planetKey, floor) {
+  const planet = S.PLANETS[planetKey];
   const c = 104, scale = 100 / S.WORLD_R;
   g.clearRect(0, 0, 208, 208);
+  const layout = geo(planetKey, floor).layout;
   g.fillStyle = planet.floor;
   g.beginPath(); g.arc(c, c, 100, 0, Math.PI * 2); g.fill();
-  g.strokeStyle = planet.corridor; g.lineWidth = 138 * scale;
-  g.beginPath(); g.arc(c, c, 318 * scale, 0, Math.PI * 2); g.stroke();
+  g.save(); g.beginPath(); g.arc(c, c, 100, 0, Math.PI * 2); g.clip();
+  g.strokeStyle = planet.corridor; g.lineCap = 'round';
+  if (layout.kind === 'ring') {
+    g.lineWidth = 138 * scale;
+    g.beginPath(); g.arc(c, c, 318 * scale, 0, Math.PI * 2); g.stroke();
+  } else if (layout.kind === 'cross') {
+    g.lineWidth = 196 * scale;
+    g.beginPath(); g.moveTo(c - 100, c); g.lineTo(c + 100, c); g.stroke();
+    g.beginPath(); g.moveTo(c, c - 100); g.lineTo(c, c + 100); g.stroke();
+  } else {
+    g.lineWidth = 190 * scale;
+    g.beginPath();
+    g.moveTo(c + layout.hubs[0].x * scale, c + layout.hubs[0].y * scale);
+    g.lineTo(c + layout.hubs[1].x * scale, c + layout.hubs[1].y * scale); g.stroke();
+  }
+  g.restore();
   g.strokeStyle = planet.wall; g.lineWidth = 2;
   g.beginPath(); g.arc(c, c, 99, 0, Math.PI * 2); g.stroke();
-  for (const room of S.roomsFor(state.settings.planet, me.floor)) {
+  for (const room of geo(planetKey, floor).rooms) {
     g.fillStyle = planet.room;
     g.beginPath();
     g.ellipse(c + room.cx * scale, c + room.cy * scale, room.rx * scale, room.ry * scale, room.angle, 0, Math.PI * 2);
@@ -814,19 +1057,23 @@ function drawMinimap() {
     g.beginPath(); g.arc(c + dp.x * scale, c + dp.y * scale, 4, 0, Math.PI * 2); g.fill();
   }
   g.fillStyle = planet.hub;
-  g.beginPath(); g.arc(c, c, S.HUB_R * scale, 0, Math.PI * 2); g.fill();
-  for (const st of S.missionStations(state.settings.planet, me.floor)) {
+  for (const hub of layout.hubs) {
+    g.beginPath(); g.arc(c + hub.x * scale, c + hub.y * scale, hub.r * scale, 0, Math.PI * 2); g.fill();
+  }
+  for (const pad of geo(planetKey, floor).stairs) {
+    g.fillStyle = '#0ea5e9';
+    g.beginPath(); g.arc(c + pad.x * scale, c + pad.y * scale, 5, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.stroke();
+  }
+  for (const st of geo(planetKey, floor).stations) {
     g.fillStyle = '#a855f7';
     g.beginPath(); g.arc(c + st.x * scale, c + st.y * scale, 5, 0, Math.PI * 2); g.fill();
   }
-  const mine = myPlayer();
-  g.fillStyle = mine ? colorHex(mine.color) : '#fff';
-  g.strokeStyle = '#fff'; g.lineWidth = 2;
-  g.beginPath(); g.arc(c + me.x * scale, c + me.y * scale, 7, 0, Math.PI * 2); g.fill(); g.stroke();
 }
 
 // ------------------------------------------------------------------ missions
 let missionTimers = [];
+const hiddenClues = {}; // spotId -> hide-until (clue disappears as soon as taken)
 function closeMission() {
   missionTimers.forEach(clearTimeout); missionTimers = [];
   $('missionOverlay').classList.remove('on');
